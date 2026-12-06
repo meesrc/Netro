@@ -116,12 +116,12 @@ PowerShell 写法：`$env:GOOS='linux'; go vet -tags purego ./...; Remove-Item E
 
 推送 `v*` 标签（`git tag v0.1.0 && git push origin v0.1.0`）时，GitHub Actions 在三个系统上各自原生构建并发布到 Releases；在 Actions 页面手动运行则只构建，产物挂在那次运行上，不发布。
 
-- 产物是便携压缩包，不做安装包（安装到 `Program Files`、`/usr` 后写不了 `data/`）：Windows x64 / x86 / arm64 的 zip、Linux x64 / arm64 的 tar.gz（CGO，GTK 4 / WebKitGTK 6.0，各自在对应架构的 runner 上原生构建）、macOS 通用二进制（arm64 + amd64）的 `Netro.app` zip，外加 `SHA256SUMS.txt`。
+- 产物是便携压缩包，不做安装包（安装到 `Program Files`、`/usr` 后写不了 `data/`）：Windows x64 / x86 / arm64 的 zip、Linux x64 / arm64 的 tar.gz（CGO，GTK 4 / WebKitGTK 6.0，各自在对应架构的 runner 上原生构建）、macOS 通用二进制（arm64 + amd64）的 `Netro.app`，装在 dmg 里（`hdiutil` 制作，带一个指向「应用程序」的链接），外加 `SHA256SUMS.txt`。
 - Linux x86 / riscv64 / loong64 / ppc64le 没有对应的 runner，用 `-tags purego` 免 CGO 交叉编译，文件名带 `-experimental`。
 - 每个压缩包里带一个 `data/` 目录（`build/bundle-data.sh`）：`data/geo/` 是仓库里内嵌的那份规则数据，`data/xray/` 是构建时从官方发布下载、核对过校验值的对应架构的 Xray 内核（当时的最新版，所有包用同一个版本），外加和 `xray.Install` 写的格式相同的 `installed.json`。macOS 的内核是把 arm64 和 x64 两个合成的通用二进制，放在 `Netro.app/Contents/MacOS/data/` 里。覆盖解压升级会把这两个目录换成包里的版本，`config.json` 不在包里，不受影响。
 - 压缩包的文件名不带版本号（`Netro-windows-x64.zip`），所以 `https://github.com/meesrc/Netro/releases/latest/download/<文件名>` 始终指向最新版。
 - 版本号取自标签，经 `-X netro/internal/service.Version=` 写入，同时写进 Windows 的版本资源和 macOS 的 `Info.plist`。为了传这个参数，工作流里直接写了 `go build`，没有走 `wails3 build`；改 `build/<系统>/Taskfile.yml` 的构建参数时要同步改这里。
-- macOS 只有 ad-hoc 签名，没有 Developer ID 和公证，用户要先执行 `xattr -cr Netro.app`。`Assets.car` 还是模板图标，所以没有放进应用包，图标用 `icons.icns`。
+- macOS 只有 ad-hoc 签名，没有 Developer ID 和公证，用户把它拖到「应用程序」后要先执行 `xattr -cr /Applications/Netro.app`。不能直接在挂载的 dmg 里运行：那里是只读的，写不了 `data/`。`Assets.car` 还是模板图标，所以没有放进应用包，图标用 `icons.icns`。
 
 ## 4. 测试
 

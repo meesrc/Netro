@@ -1,0 +1,30 @@
+# Build output
+bin/
+*.exe
+*.syso
+*.test
+*.out
+
+# Tool caches
+.task/
+.wails/
+
+# Portable data folder created next to the executable (profiles, credentials)
+data/
+
+# Packaging by-products
+build/linux/appimage/build/
+build/linux/appimage/*.AppImage
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local Claude Code settings
+.claude/settings.local.json

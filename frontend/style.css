@@ -1,0 +1,1589 @@
+/* Netro styles. Plain CSS, no preprocessor.
+
+   Design tokens come first. "Cool and airy": ice-blue surfaces, an
+   aqua-to-mint accent, soft glass cards. Components only use these variables,
+   so the light and dark themes stay in sync.
+
+   Compatibility: the UI runs in WebView2 (Windows), WKWebView (macOS) and
+   WebKitGTK (Linux), which can lag behind browsers. Avoid very recent CSS
+   (nesting, color-mix, :has) unless every one of them supports it. */
+:root {
+  --bg-1: #e9f6fb;
+  --bg-2: #f3fbf9;
+  --bg-glow-a: rgba(64, 196, 222, 0.28);
+  --bg-glow-b: rgba(94, 224, 190, 0.22);
+  --surface: rgba(255, 255, 255, 0.72);
+  --surface-solid: #ffffff;
+  --surface-hover: rgba(255, 255, 255, 0.92);
+  --sunken: rgba(15, 80, 105, 0.06);
+  --border: rgba(20, 96, 122, 0.12);
+  --border-strong: rgba(20, 96, 122, 0.24);
+  --text: #0e2a36;
+  --text-2: #4b6a78;
+  --text-3: #7d99a5;
+  --accent: #10a5c4;
+  --accent-2: #22c9a4;
+  --accent-ink: #0a7f99;
+  --accent-soft: rgba(16, 165, 196, 0.12);
+  --on-accent: #ffffff;
+  --ok: #12a67c;
+  --ok-soft: rgba(18, 166, 124, 0.14);
+  --warn: #c98512;
+  --warn-soft: rgba(224, 160, 40, 0.14);
+  --danger: #d6455d;
+  --danger-soft: rgba(214, 69, 93, 0.1);
+  --shadow: 0 10px 30px -14px rgba(16, 86, 110, 0.35);
+  --shadow-lg: 0 24px 60px -20px rgba(16, 86, 110, 0.45);
+  --radius: 16px;
+  --radius-sm: 10px;
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans", Ubuntu, Cantarell, sans-serif;
+  --mono: "Cascadia Code", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  /* The two lines of the traffic chart. Checked for colour-blind separation
+     and contrast against the card, in each theme. */
+  --series-down: #257de0;
+  --series-up: #f47230;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --series-down: #338ced;
+  --series-up: #e76624;
+  --bg-1: #071a22;
+  --bg-2: #0a2028;
+  --bg-glow-a: rgba(22, 150, 180, 0.3);
+  --bg-glow-b: rgba(30, 170, 140, 0.18);
+  --surface: rgba(20, 50, 62, 0.62);
+  --surface-solid: #10303b;
+  --surface-hover: rgba(28, 64, 78, 0.85);
+  --sunken: rgba(0, 0, 0, 0.24);
+  --border: rgba(140, 220, 240, 0.12);
+  --border-strong: rgba(140, 220, 240, 0.26);
+  --text: #e4f4f8;
+  --text-2: #9dbcc7;
+  --text-3: #6d8e9a;
+  --accent: #35c3df;
+  --accent-2: #3fe0b8;
+  --accent-ink: #6bdcf2;
+  --accent-soft: rgba(53, 195, 223, 0.16);
+  --on-accent: #052029;
+  --ok: #3fdcaa;
+  --ok-soft: rgba(63, 220, 170, 0.16);
+  --warn: #f0b64a;
+  --warn-soft: rgba(240, 182, 74, 0.14);
+  --danger: #ff7389;
+  --danger-soft: rgba(255, 115, 137, 0.14);
+  --shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.6);
+  --shadow-lg: 0 24px 60px -20px rgba(0, 0, 0, 0.75);
+  color-scheme: dark;
+}
+
+/* ------------------------------------------------------------------ base */
+* {
+  box-sizing: border-box;
+}
+
+/* Lets the hidden attribute win over component display rules. */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  background:
+    radial-gradient(900px 520px at 88% -8%, var(--bg-glow-a), transparent 62%),
+    radial-gradient(760px 520px at -6% 104%, var(--bg-glow-b), transparent 60%),
+    linear-gradient(160deg, var(--bg-1), var(--bg-2));
+  background-attachment: fixed;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+h1,
+h2,
+p,
+dl {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 0.93em;
+}
+
+.fatal {
+  margin: 24px;
+  white-space: pre-wrap;
+  color: var(--danger);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ------------------------------------------------------------ primitives */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.label .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.05s, opacity 0.15s;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn.primary {
+  border-color: transparent;
+  color: var(--on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.btn.primary:hover:not(:disabled) {
+  color: var(--on-accent);
+  filter: brightness(1.06);
+}
+
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.btn.danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.btn.icon-only {
+  width: 34px;
+  padding: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field > span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.field-error {
+  color: var(--danger);
+}
+
+.input,
+.textarea,
+.select {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  transition: border-color 0.15s, box-shadow 0.15s;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.textarea {
+  height: auto;
+  padding: 8px 11px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.input:focus,
+.textarea:focus,
+.select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex: none;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: var(--border-strong);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s;
+}
+
+.switch[aria-checked="true"] {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.switch[aria-checked="true"]::after {
+  transform: translateX(18px);
+}
+
+.segmented {
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 12px;
+  background: var(--sunken);
+}
+
+.field > .segmented {
+  align-self: flex-start;
+}
+
+.segmented button {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--surface-solid);
+  color: var(--accent-ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.segmented button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Locked as a whole (the mode while connected): what is chosen stays clear. */
+.segmented button:disabled[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.badge.live {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn);
+  background: var(--warn-soft);
+}
+
+.notice p {
+  flex: 1;
+}
+
+.notice > .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--warn);
+}
+
+/* ----------------------------------------------------------------- shell */
+.shell {
+  display: grid;
+  grid-template-columns: 208px 1fr;
+  height: 100%;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 12px 14px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  /* The sidebar drags the window where the OS title bar is hidden (macOS). */
+  --wails-draggable: drag;
+}
+
+.shell[data-os="darwin"] .sidebar {
+  padding-top: 46px; /* room for the traffic lights */
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 8px 18px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--text-3);
+  background: var(--sunken);
+  transition: background 0.3s, color 0.3s;
+}
+
+.logo.on {
+  color: var(--on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.logo .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  --wails-draggable: no-drag;
+  transition: background 0.15s, color 0.15s;
+}
+
+.nav-item:hover {
+  background: var(--sunken);
+  color: var(--text);
+}
+
+.nav-item[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sidebar-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 4px var(--ok-soft);
+}
+
+.content {
+  overflow-y: auto;
+  /* The scroll bar's room is kept also while there is none, on both sides
+     so that the page stays centred: a page that grows past the window (a
+     notice appearing, say) then does not get narrower. */
+  scrollbar-gutter: stable both-edges;
+  padding: 22px 20px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100vw - 48px));
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  z-index: 50;
+}
+
+.toast.error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* ------------------------------------------------------------------ pages */
+.page {
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+/* The title on a line of its own; under it the subtitle and, on the same
+   line, the buttons. Where the window is too narrow for both, the buttons
+   move below the subtitle. */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 18px;
+}
+
+.page-head > :first-child {
+  display: contents; /* its title and subtitle are laid out by the head */
+}
+
+.page-title {
+  flex: 0 0 100%;
+}
+
+.page-head .page-sub {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto; /* to the right also when they are on a line of their own */
+}
+
+/* A little narrower than elsewhere, so that the subtitle keeps its one line. */
+.page-actions .btn {
+  padding: 0 11px;
+}
+
+.page-title {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.page-sub {
+  color: var(--text-2);
+  margin-top: 2px;
+}
+
+/* -------------------------------------------------------------- dashboard */
+.dash {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 18px 22px;
+  padding: 26px;
+}
+
+/* What to do next, on the left; on the right the state and the button. */
+.hero-guide {
+  min-width: 0;
+}
+
+.hero-status {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  text-align: right;
+}
+
+.hero-headline {
+  font-size: 18px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.hero-status .page-sub {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.power {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  color: var(--text-3);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow), inset 0 0 0 8px var(--sunken);
+  cursor: pointer;
+  transition: transform 0.15s, box-shadow 0.3s, color 0.3s, background 0.3s;
+}
+
+.power .icon {
+  width: 34px;
+  height: 34px;
+}
+
+.power:hover:not(:disabled) {
+  transform: scale(1.04);
+  color: var(--accent);
+}
+
+.power.on {
+  border-color: transparent;
+  color: var(--on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow:
+    0 0 0 8px var(--accent-soft),
+    0 14px 34px -10px var(--accent);
+}
+
+.power.on:hover:not(:disabled) {
+  color: var(--on-accent);
+}
+
+.power:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.power.busy {
+  animation: pulse 1.1s ease-in-out infinite;
+  opacity: 1;
+}
+
+@keyframes pulse {
+  50% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+}
+
+.hero-controls {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: end;
+}
+
+.hero-note {
+  grid-column: 1 / -1;
+}
+
+p.hero-note {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.stat {
+  padding: 18px 20px;
+}
+
+.stat-value {
+  margin-top: 6px;
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-value small {
+  margin-left: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0;
+}
+
+.stat-sub {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+
+
+/* ---------------------------------------------------------------- servers */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 54px 20px;
+  color: var(--text-2);
+}
+
+.empty-state > .icon {
+  width: 40px;
+  height: 40px;
+  color: var(--accent);
+}
+
+.server-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.server {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 14px 14px 18px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.server:hover {
+  background: var(--surface-hover);
+}
+
+.server.active {
+  border-color: var(--accent);
+  box-shadow: var(--shadow), 0 0 0 3px var(--accent-soft);
+}
+
+.radio {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+}
+
+.server.active .radio {
+  border-color: transparent;
+  color: var(--on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.radio .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+}
+
+.server-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.server-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.server-addr {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latency {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.latency.good {
+  color: var(--ok);
+}
+
+.latency.fair {
+  color: var(--warn);
+}
+
+.latency.slow {
+  color: var(--danger);
+}
+
+.server-actions {
+  display: flex;
+  gap: 2px;
+}
+
+/* ----------------------------------------------------------------- dialog */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(6, 26, 34, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 40;
+}
+
+.dialog {
+  width: min(480px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-lg);
+  /* Taller than a small window: scroll inside, keeping the buttons in reach. */
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.dialog-wide {
+  width: min(600px, calc(100vw - 48px));
+}
+
+.dialog-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field-hint summary {
+  cursor: pointer;
+}
+
+.field-hint .mono {
+  display: block;
+  margin-top: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.spin .icon {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.field-hint {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialog-head h2 {
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.dialog-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.dialog-grid.fit {
+  grid-template-columns: 1fr auto;
+}
+
+.dialog-grid .wide {
+  grid-column: 1 / -1;
+}
+
+.dialog-grid > .set-desc {
+  margin: 0;
+}
+
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* A tick box with its label; in a dialog's foot it sits at the far left. */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.dialog-foot .check {
+  margin-right: auto;
+}
+
+/* --------------------------------------------------------------- settings */
+.settings {
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.group {
+  padding: 18px 20px 6px;
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+}
+
+.group > .label + .set-row {
+  border-top: none;
+}
+
+.set-row.top {
+  align-items: flex-start;
+}
+
+.set-title {
+  font-weight: 600;
+}
+
+.set-desc {
+  color: var(--text-2);
+  font-size: 12.5px;
+  max-width: 400px;
+}
+
+.w-short {
+  width: 110px;
+  flex: none;
+}
+
+.w-medium {
+  width: 190px;
+  flex: none;
+}
+
+.w-wide {
+  width: 280px;
+  flex: none;
+}
+
+.about {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 24px;
+  margin: 12px 0 14px;
+}
+
+.about dt {
+  color: var(--text-2);
+}
+
+.about dd {
+  margin: 0;
+}
+
+.about-path {
+  word-break: break-all;
+}
+
+/* ------------------------------------------------------------------- logs */
+.logs-page {
+  max-width: 900px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none; /* logs.js keeps the reading position itself */
+  padding: 12px 16px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.log-empty {
+  color: var(--text-3);
+  font-family: var(--font);
+  font-size: 14px;
+  padding: 24px 0;
+  text-align: center;
+}
+
+.log-line {
+  display: grid;
+  grid-template-columns: auto 44px 1fr;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.log-time {
+  color: var(--text-3);
+}
+
+.log-level {
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+
+.log-line.warn .log-level {
+  color: var(--warn);
+}
+
+.log-line.error .log-level,
+.log-line.error .log-msg {
+  color: var(--danger);
+}
+
+.log-msg {
+  word-break: break-word;
+}
+
+.set-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.set-action .set-desc {
+  white-space: nowrap;
+}
+
+.scan {
+  display: grid;
+  gap: 8px;
+}
+
+.scan-row {
+  display: flex;
+  gap: 8px;
+}
+
+.scan-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.scan-row .select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A subscription's heading above its servers. */
+.server-group {
+  margin-top: 12px;
+  padding: 6px;
+}
+
+.server-group:first-child {
+  margin-top: 0;
+}
+
+.server-group > .server-list {
+  margin-top: 4px;
+}
+
+.server-group .server {
+  box-shadow: none;
+}
+
+.sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 6px 6px 10px;
+  border-radius: calc(var(--radius) - 4px);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sub-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.chevron {
+  display: inline-flex;
+  color: var(--text-2);
+  transition: transform 0.15s;
+}
+
+.folded .chevron {
+  transform: rotate(-90deg);
+}
+
+.sub-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sub-name {
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub-meta {
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* The connect button of the Servers page while connected: it now stops. */
+.btn.stop {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+}
+
+/* ---------------------------------------------------------- traffic chart */
+/* Sized so that the dashboard fits the window as it first opens (1040 x 700),
+   without a scroll bar. */
+.chart {
+  padding: 14px 20px 10px;
+}
+
+.chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 18px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-legend b {
+  display: inline-block;
+  min-width: 74px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+
+.swatch.down,
+.chart .dot.down {
+  background: var(--series-down);
+}
+
+.swatch.up,
+.chart .dot.up {
+  background: var(--series-up);
+}
+
+.chart-body {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.chart-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 64px;
+  margin: -7px 0;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 88px;
+}
+
+.chart-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.chart-plot path {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+}
+
+.chart-plot .grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-plot .line {
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-plot .line.down {
+  stroke: var(--series-down);
+}
+
+.chart-plot .line.up {
+  stroke: var(--series-up);
+}
+
+.chart-plot .area {
+  opacity: 0.12;
+}
+
+.chart-plot .area.down {
+  fill: var(--series-down);
+}
+
+.chart-plot .area.up {
+  fill: var(--series-up);
+}
+
+.chart-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  pointer-events: none;
+}
+
+.chart-cursor .hair {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.5px;
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.chart-cursor .dot {
+  position: absolute;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface-solid);
+}
+
+.chart-tip {
+  position: absolute;
+  top: 4px;
+  z-index: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tip > div {
+  display: flex;
+  align-items: center;
+}
+
+.chart-tip b {
+  margin-left: auto;
+  padding-left: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chart-tip-time {
+  margin-bottom: 4px;
+  color: var(--text-3);
+}
+
+.chart-axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 6px 0 0 74px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* ------------------------------------------------- node chain (the dialog) */
+.chain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chain-list:empty {
+  display: none;
+}
+
+.chain-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+}
+
+.chain-no {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.chain-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.chain-add {
+  display: flex;
+  gap: 8px;
+}
+
+.chain-add .select {
+  flex: 1;
+  min-width: 0;
+}
+
+/* "Test latency" at the right end of the list's label. Laid over the line,
+   not in it, so the label keeps the height it has without the button. */
+.chain-label {
+  position: relative;
+  display: block;
+}
+
+.chain-tools {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.chain-total {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.chain-test-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-solid);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.chain-test-all .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.chain-test-all:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.chain-test-all:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* ------------------------------------------------ asking before a delete */
+.dialog-confirm {
+  width: min(400px, calc(100vw - 48px));
+}
+
+.confirm-text {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.btn.danger-fill {
+  background: var(--danger);
+  border-color: var(--danger);
+  /* The colour of the dialog behind it: white on the dark red of the light
+     theme, dark on the light red of the dark one. */
+  color: var(--surface-solid);
+}
+
+.btn.danger-fill:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* ------------------------------------------- in a web browser (netro -web) */
+.sidebar-foot .btn {
+  margin-left: auto;
+}
+
+.stopped {
+  display: grid;
+  place-items: center;
+  height: 100vh;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+/* ------------------------------------------------ the login (Settings → Security) */
+.login {
+  width: min(340px, calc(100vw - 48px));
+  margin: 18vh auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.login-brand h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.login-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
+.login .btn {
+  justify-content: center;
+}

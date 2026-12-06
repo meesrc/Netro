@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Netro
+Comment=Modern cross-platform proxy client
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/netro.exe %u
+Terminal=false
+Type=Application
+Icon=netro.exe
+Categories=Utility;
+StartupWMClass=netro.exe
+
+ 

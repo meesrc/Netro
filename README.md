@@ -1,6 +1,6 @@
 # Netro
 
-现代、清爽的跨平台代理客户端（Windows / Linux / macOS），定位类似 v2rayN、Netch。
+现代、清爽的跨平台代理客户端（Windows / Linux / macOS）。
 
 - **只需要 Go**：后端 Go，界面是原生 HTML/CSS/JS（约 85 KB，直接嵌入二进制），没有 Node.js、npm、打包器或前端框架。
 - **轻**：基于 [Wails v3](https://v3.wails.io)，使用系统 WebView，不捆绑 Chromium；单个可执行文件约 14 MB。

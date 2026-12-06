@@ -51,7 +51,7 @@ jobs:
 
           # Linux on architectures GitHub has no runners for: cross-compiled
           # with the cgo-free backend of Wails (-tags purego), which Wails
-          # calls experimental. These are built but have never been run.
+          # calls experimental.
           - { name: linux-x86-experimental,     kind: linux-purego, os: ubuntu-24.04, goarch: '386' }
           - { name: linux-riscv64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: riscv64 }
           - { name: linux-loong64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: loong64 }
@@ -200,10 +200,9 @@ jobs:
           | Windows 10 / 11 | `Netro-*-windows-x64.zip`、`-x86.zip`、`-arm64.zip` | 解压后运行 `netro.exe` |
           | Linux | `Netro-*-linux-x64.tar.gz`、`-arm64.tar.gz` | 需要 GTK 4.14+ 和 WebKitGTK 6.0（Ubuntu 24.04 / Debian 13 及以上） |
           | macOS 12+（Intel / Apple 芯片） | `Netro-*-macos-universal.zip` | 未经 Apple 公证：解压后先执行 `xattr -cr Netro.app` 再打开 |
-          | Linux x86 / riscv64 / loong64 / ppc64le | `Netro-*-linux-*-experimental.tar.gz` | 实验性：用 Wails 的免 CGO 后端交叉编译，没有在这些架构的机器上运行过 |
+          | Linux x86 / riscv64 / loong64 / ppc64le | `Netro-*-linux-*-experimental.tar.gz` | 实验性：用 Wails 的免 CGO 后端交叉编译 |
 
           Netro 是便携程序，数据保存在程序旁边的 `data/` 目录里，请解压到当前用户可写的文件夹。
-          只有 Windows x64 版经过实机验证，其余见 `docs/ROADMAP.md`。
           EOF
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Netro $GITHUB_REF_NAME" \

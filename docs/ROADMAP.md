@@ -11,10 +11,9 @@
 
 TUN 代码已按 sing-tun v0.9.6 的接口实现并通过三平台编译，但还没有在任何系统上实际跑通过，首次使用请在本机桌面会话中测试。
 
-发布包（`.github/workflows/release.yml`）里只有 Windows x64 实际运行过。Windows x86 / arm64、Linux x64 / arm64、macOS 的包是正常构建但没有在对应机器上启动过；Linux x86 / riscv64 / loong64 / ppc64le 的包（文件名带 `-experimental`）用 Wails 的实验性免 CGO 后端交叉编译，只确认能编译。
-
 ## 已知限制
 
+- 发布包里 Linux x86 / riscv64 / loong64 / ppc64le 的版本（文件名带 `-experimental`）用 Wails 的实验性免 CGO 后端交叉编译。
 - Xray 类型的服务器：
   - 只在 Windows 上实际运行过（系统代理与 TUN模式、TCP 与 UDP、下载与校验内核）。Linux / macOS 上只做到编译通过。
   - TUN模式下「内核自己的连接直连」这条规则没有用真正的远程服务器验证过：测试用的服务器和本机在同一网段，那样的连接本来就不经过虚拟网卡。

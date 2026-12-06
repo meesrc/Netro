@@ -2,7 +2,7 @@
 
 现代、清爽的跨平台代理客户端（Windows / Linux / macOS）。
 
-- **只需要 Go**：后端 Go，界面是原生 HTML/CSS/JS（约 85 KB，直接嵌入二进制），没有 Node.js、npm、打包器或前端框架。
+- **只需要 Go**：后端 Go，界面是原生 HTML/CSS/JS（约 85 KB，直接嵌入二进制）。
 - **轻**：基于 [Wails v3](https://v3.wails.io)，使用系统 WebView，不捆绑 Chromium；单个可执行文件约 14 MB。
 - **便携**：所有数据保存在程序旁边的 `data/` 目录，拷走整个文件夹即可迁移。
 

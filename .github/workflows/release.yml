@@ -1,0 +1,179 @@
+# Builds Netro for Windows, Linux and macOS and publishes a GitHub release.
+#
+#   git tag v0.1.0 && git push origin v0.1.0    -> builds and publishes the release
+#   Actions -> Release -> Run workflow          -> builds only; the files are
+#                                                  attached to the run as artifacts
+#
+# Netro is portable (it keeps its data next to the executable), so the release
+# is plain archives, not installers: an installer would put the program in a
+# folder it cannot write to.
+#
+# The commands mirror build/<os>/Taskfile.yml. They are written out here, not
+# run through `wails3 build`, so that the version can be passed to the linker.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  VERSION_PKG: netro/internal/service.Version
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-amd64
+            os: windows-latest
+          # The oldest Ubuntu with GTK 4.14 / WebKitGTK 6.0, which the Linux
+          # backend of Wails needs: building on it keeps the glibc requirement low.
+          - name: linux-amd64
+            os: ubuntu-24.04
+          - name: macos-universal
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-dev.${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ARCHIVE=Netro-$version-${{ matrix.name }}" >> "$GITHUB_ENV"
+          mkdir -p bin dist
+
+      # ---------------------------------------------------------------- Windows
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: |
+          # The wails3 tool only writes the resource file (icon, manifest,
+          # version information); its version follows go.mod.
+          GOOS= GOARCH= go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+          # The version resource takes plain x.y.z only.
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            sed -i "s/\"0\.1\.0\"/\"$VERSION\"/g" build/windows/info.json
+            sed -i "s/version=\"0\.1\.0\"/version=\"$VERSION\"/" build/windows/wails.exe.manifest
+          fi
+          (cd build && wails3 generate syso -arch amd64 -icon windows/icon.ico \
+            -manifest windows/wails.exe.manifest -info windows/info.json \
+            -out ../wails_windows_amd64.syso)
+          go build -tags production -trimpath -buildvcs=false \
+            -ldflags="-w -s -H windowsgui -X $VERSION_PKG=$VERSION" -o bin/netro.exe
+          (cd bin && 7z a -tzip "../dist/$ARCHIVE.zip" netro.exe)
+
+      # ------------------------------------------------------------------ Linux
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
+          go build -tags production -trimpath -buildvcs=false \
+            -ldflags="-w -s -X $VERSION_PKG=$VERSION" -o bin/netro
+          tar -C bin -czf "dist/$ARCHIVE.tar.gz" netro
+
+      # ------------------------------------------------------------------ macOS
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        env:
+          GOOS: darwin
+          CGO_ENABLED: '1'
+          CGO_CFLAGS: -mmacosx-version-min=12.0
+          CGO_LDFLAGS: -mmacosx-version-min=12.0
+          MACOSX_DEPLOYMENT_TARGET: '12.0'
+        run: |
+          for arch in arm64 amd64; do
+            GOARCH=$arch go build -tags production -trimpath -buildvcs=false \
+              -ldflags="-w -s -X $VERSION_PKG=$VERSION" -o "bin/netro-$arch"
+          done
+          lipo -create -output bin/netro bin/netro-arm64 bin/netro-amd64
+          lipo -info bin/netro
+
+          app=bin/Netro.app
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp bin/netro "$app/Contents/MacOS/netro"
+          cp build/darwin/icons.icns "$app/Contents/Resources/"
+          cp build/darwin/Info.plist "$app/Contents/Info.plist"
+          plist="$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$plist"
+          # build/darwin/Assets.car still holds the icon of the Wails template
+          # (docs/ROADMAP.md), so it is left out and the bundle uses icons.icns.
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$plist"
+
+          # Ad-hoc signature: enough to run on Apple silicon, but not a
+          # Developer ID, so Gatekeeper still asks on the first start.
+          xattr -cr "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "dist/$ARCHIVE.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum Netro-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## 下载
+
+          | 系统 | 文件 | 说明 |
+          | --- | --- | --- |
+          | Windows 10 / 11（x64） | `Netro-*-windows-amd64.zip` | 解压后运行 `netro.exe` |
+          | Linux（x64） | `Netro-*-linux-amd64.tar.gz` | 需要 GTK 4.14+ 和 WebKitGTK 6.0（Ubuntu 24.04 / Debian 13 及以上） |
+          | macOS 12+（Intel / Apple 芯片） | `Netro-*-macos-universal.zip` | 未经 Apple 公证：解压后先执行 `xattr -cr Netro.app` 再打开 |
+
+          Netro 是便携程序，数据保存在程序旁边的 `data/` 目录里，请解压到当前用户可写的文件夹。
+          Linux 与 macOS 版本尚未经过实机验证，见 `docs/ROADMAP.md`。
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Netro $GITHUB_REF_NAME" \
+            --notes-file notes.md --generate-notes --verify-tag

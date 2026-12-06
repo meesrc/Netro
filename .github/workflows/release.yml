@@ -34,15 +34,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # kind selects the build step below; goarch is what Go calls the
+        # architecture, name is what the archive is called.
         include:
-          - name: windows-amd64
-            os: windows-latest
-          # The oldest Ubuntu with GTK 4.14 / WebKitGTK 6.0, which the Linux
-          # backend of Wails needs: building on it keeps the glibc requirement low.
-          - name: linux-amd64
-            os: ubuntu-24.04
-          - name: macos-universal
-            os: macos-latest
+          # Windows needs no C compiler, so every architecture is the same
+          # build, cross-compiled on the x64 runner.
+          - { name: windows-x64,   kind: windows, os: windows-latest, goarch: amd64 }
+          - { name: windows-x86,   kind: windows, os: windows-latest, goarch: '386' }
+          - { name: windows-arm64, kind: windows, os: windows-latest, goarch: arm64 }
+
+          # Linux, built natively with cgo against GTK 4 / WebKitGTK 6.0.
+          # Ubuntu 24.04 is the oldest release that has them, which keeps the
+          # glibc requirement low.
+          - { name: linux-x64,   kind: linux, os: ubuntu-24.04,     goarch: amd64 }
+          - { name: linux-arm64, kind: linux, os: ubuntu-24.04-arm, goarch: arm64 }
+
+          # Linux on architectures GitHub has no runners for: cross-compiled
+          # with the cgo-free backend of Wails (-tags purego), which Wails
+          # calls experimental. These are built but have never been run.
+          - { name: linux-x86-experimental,     kind: linux-purego, os: ubuntu-24.04, goarch: '386' }
+          - { name: linux-riscv64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: riscv64 }
+          - { name: linux-loong64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: loong64 }
+          - { name: linux-ppc64le-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: ppc64le }
+
+          # macOS: one universal binary (arm64 + x64).
+          - { name: macos-universal, kind: macos, os: macos-latest }
     steps:
       - uses: actions/checkout@v7
 
@@ -63,33 +79,34 @@ jobs:
 
       # ---------------------------------------------------------------- Windows
       - name: Build (Windows)
-        if: runner.os == 'Windows'
+        if: matrix.kind == 'windows'
         env:
           GOOS: windows
-          GOARCH: amd64
+          GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
         run: |
           # The wails3 tool only writes the resource file (icon, manifest,
-          # version information); its version follows go.mod.
+          # version information); its version follows go.mod. It runs on the
+          # runner, so it is built for the runner and not for the target.
           GOOS= GOARCH= go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
           # The version resource takes plain x.y.z only.
           if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             sed -i "s/\"0\.1\.0\"/\"$VERSION\"/g" build/windows/info.json
             sed -i "s/version=\"0\.1\.0\"/version=\"$VERSION\"/" build/windows/wails.exe.manifest
           fi
-          (cd build && wails3 generate syso -arch amd64 -icon windows/icon.ico \
+          (cd build && wails3 generate syso -arch "$GOARCH" -icon windows/icon.ico \
             -manifest windows/wails.exe.manifest -info windows/info.json \
-            -out ../wails_windows_amd64.syso)
+            -out "../wails_windows_$GOARCH.syso")
           go build -tags production -trimpath -buildvcs=false \
             -ldflags="-w -s -H windowsgui -X $VERSION_PKG=$VERSION" -o bin/netro.exe
           (cd bin && 7z a -tzip "../dist/$ARCHIVE.zip" netro.exe)
 
       # ------------------------------------------------------------------ Linux
       - name: Build (Linux)
-        if: runner.os == 'Linux'
+        if: matrix.kind == 'linux'
         env:
           GOOS: linux
-          GOARCH: amd64
+          GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '1'
         run: |
           sudo apt-get update
@@ -97,11 +114,24 @@ jobs:
             build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
           go build -tags production -trimpath -buildvcs=false \
             -ldflags="-w -s -X $VERSION_PKG=$VERSION" -o bin/netro
+          file bin/netro
+          tar -C bin -czf "dist/$ARCHIVE.tar.gz" netro
+
+      - name: Build (Linux, cgo-free)
+        if: matrix.kind == 'linux-purego'
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+        run: |
+          go build -tags production,purego -trimpath -buildvcs=false \
+            -ldflags="-w -s -X $VERSION_PKG=$VERSION" -o bin/netro
+          file bin/netro
           tar -C bin -czf "dist/$ARCHIVE.tar.gz" netro
 
       # ------------------------------------------------------------------ macOS
       - name: Build (macOS)
-        if: runner.os == 'macOS'
+        if: matrix.kind == 'macos'
         env:
           GOOS: darwin
           CGO_ENABLED: '1'
@@ -167,12 +197,13 @@ jobs:
 
           | 系统 | 文件 | 说明 |
           | --- | --- | --- |
-          | Windows 10 / 11（x64） | `Netro-*-windows-amd64.zip` | 解压后运行 `netro.exe` |
-          | Linux（x64） | `Netro-*-linux-amd64.tar.gz` | 需要 GTK 4.14+ 和 WebKitGTK 6.0（Ubuntu 24.04 / Debian 13 及以上） |
+          | Windows 10 / 11 | `Netro-*-windows-x64.zip`、`-x86.zip`、`-arm64.zip` | 解压后运行 `netro.exe` |
+          | Linux | `Netro-*-linux-x64.tar.gz`、`-arm64.tar.gz` | 需要 GTK 4.14+ 和 WebKitGTK 6.0（Ubuntu 24.04 / Debian 13 及以上） |
           | macOS 12+（Intel / Apple 芯片） | `Netro-*-macos-universal.zip` | 未经 Apple 公证：解压后先执行 `xattr -cr Netro.app` 再打开 |
+          | Linux x86 / riscv64 / loong64 / ppc64le | `Netro-*-linux-*-experimental.tar.gz` | 实验性：用 Wails 的免 CGO 后端交叉编译，没有在这些架构的机器上运行过 |
 
           Netro 是便携程序，数据保存在程序旁边的 `data/` 目录里，请解压到当前用户可写的文件夹。
-          Linux 与 macOS 版本尚未经过实机验证，见 `docs/ROADMAP.md`。
+          只有 Windows x64 版经过实机验证，其余见 `docs/ROADMAP.md`。
           EOF
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Netro $GITHUB_REF_NAME" \

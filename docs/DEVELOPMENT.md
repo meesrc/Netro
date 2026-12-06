@@ -116,10 +116,11 @@ PowerShell 写法：`$env:GOOS='linux'; go vet -tags purego ./...; Remove-Item E
 
 推送 `v*` 标签（`git tag v0.1.0 && git push origin v0.1.0`）时，GitHub Actions 在三个系统上各自原生构建并发布到 Releases；在 Actions 页面手动运行则只构建，产物挂在那次运行上，不发布。
 
-- 产物是便携压缩包，不做安装包（安装到 `Program Files`、`/usr` 后写不了 `data/`）：Windows x64 的 zip、Linux x64 的 tar.gz（CGO，GTK 4 / WebKitGTK 6.0）、macOS 通用二进制（arm64 + amd64）的 `Netro.app` zip，外加 `SHA256SUMS.txt`。
+- 产物是便携压缩包，不做安装包（安装到 `Program Files`、`/usr` 后写不了 `data/`）：Windows x64 / x86 / arm64 的 zip、Linux x64 / arm64 的 tar.gz（CGO，GTK 4 / WebKitGTK 6.0，各自在对应架构的 runner 上原生构建）、macOS 通用二进制（arm64 + amd64）的 `Netro.app` zip，外加 `SHA256SUMS.txt`。
+- Linux x86 / riscv64 / loong64 / ppc64le 没有对应的 runner，用 `-tags purego` 免 CGO 交叉编译，文件名带 `-experimental`：只确认能编译，没有在这些架构上运行过。
 - 版本号取自标签，经 `-X netro/internal/service.Version=` 写入，同时写进 Windows 的版本资源和 macOS 的 `Info.plist`。为了传这个参数，工作流里直接写了 `go build`，没有走 `wails3 build`；改 `build/<系统>/Taskfile.yml` 的构建参数时要同步改这里。
 - macOS 只有 ad-hoc 签名，没有 Developer ID 和公证，用户要先执行 `xattr -cr Netro.app`。`Assets.car` 还是模板图标，所以没有放进应用包，图标用 `icons.icns`。
-- 工作流里只有 Windows 的那几条命令在本机执行过；Linux、macOS 两个 job 和发布那一步要等第一次在 GitHub 上运行才算验证。
+- 「验证过」指的是工作流能跑通、产物能生成（v0.1.0 起）。产物本身只有 Windows x64 实际运行过，见 `docs/ROADMAP.md`。
 
 ## 4. 测试
 

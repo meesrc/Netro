@@ -11,6 +11,8 @@
 
 TUN 代码已按 sing-tun v0.9.6 的接口实现并通过三平台编译，但还没有在任何系统上实际跑通过，首次使用请在本机桌面会话中测试。
 
+发布包（`.github/workflows/release.yml`）里只有 Windows x64 实际运行过。Windows x86 / arm64、Linux x64 / arm64、macOS 的包是正常构建但没有在对应机器上启动过；Linux x86 / riscv64 / loong64 / ppc64le 的包（文件名带 `-experimental`）用 Wails 的实验性免 CGO 后端交叉编译，只确认能编译。
+
 ## 已知限制
 
 - Xray 类型的服务器：

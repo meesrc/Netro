@@ -6,7 +6,9 @@
 #
 # Netro is portable (it keeps its data next to the executable), so the release
 # is plain archives, not installers: an installer would put the program in a
-# folder it cannot write to.
+# folder it cannot write to. Each archive carries a data folder with the
+# geoip / geosite data and the Xray core for its target (build/bundle-data.sh),
+# so a fresh download needs to fetch nothing.
 #
 # The commands mirror build/<os>/Taskfile.yml. They are written out here, not
 # run through `wails3 build`, so that the version can be passed to the linker.
@@ -28,37 +30,57 @@ env:
   VERSION_PKG: netro/internal/service.Version
 
 jobs:
+  # One Xray version for every archive of a release: the latest one now.
+  xray:
+    name: Xray version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/XTLS/Xray-core/releases/latest --jq .tag_name)
+          [[ "$tag" == v* ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Xray $tag"
+
   build:
     name: ${{ matrix.name }}
+    needs: xray
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # kind selects the build step below; goarch is what Go calls the
-        # architecture, name is what the archive is called.
+        # architecture, name is what the archive is called, xray is the Xray
+        # release asset (Xray-<xray>.zip) that goes into the data folder.
         include:
           # Windows needs no C compiler, so every architecture is the same
           # build, cross-compiled on the x64 runner.
-          - { name: windows-x64,   kind: windows, os: windows-latest, goarch: amd64 }
-          - { name: windows-x86,   kind: windows, os: windows-latest, goarch: '386' }
-          - { name: windows-arm64, kind: windows, os: windows-latest, goarch: arm64 }
+          - { name: windows-x64,   kind: windows, os: windows-latest, goarch: amd64, xray: windows-64 }
+          - { name: windows-x86,   kind: windows, os: windows-latest, goarch: '386', xray: windows-32 }
+          - { name: windows-arm64, kind: windows, os: windows-latest, goarch: arm64, xray: windows-arm64-v8a }
 
           # Linux, built natively with cgo against GTK 4 / WebKitGTK 6.0.
           # Ubuntu 24.04 is the oldest release that has them, which keeps the
           # glibc requirement low.
-          - { name: linux-x64,   kind: linux, os: ubuntu-24.04,     goarch: amd64 }
-          - { name: linux-arm64, kind: linux, os: ubuntu-24.04-arm, goarch: arm64 }
+          - { name: linux-x64,   kind: linux, os: ubuntu-24.04,     goarch: amd64, xray: linux-64 }
+          - { name: linux-arm64, kind: linux, os: ubuntu-24.04-arm, goarch: arm64, xray: linux-arm64-v8a }
 
           # Linux on architectures GitHub has no runners for: cross-compiled
           # with the cgo-free backend of Wails (-tags purego), which Wails
           # calls experimental.
-          - { name: linux-x86-experimental,     kind: linux-purego, os: ubuntu-24.04, goarch: '386' }
-          - { name: linux-riscv64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: riscv64 }
-          - { name: linux-loong64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: loong64 }
-          - { name: linux-ppc64le-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: ppc64le }
+          - { name: linux-x86-experimental,     kind: linux-purego, os: ubuntu-24.04, goarch: '386', xray: linux-32 }
+          - { name: linux-riscv64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: riscv64, xray: linux-riscv64 }
+          - { name: linux-loong64-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: loong64, xray: linux-loong64 }
+          - { name: linux-ppc64le-experimental, kind: linux-purego, os: ubuntu-24.04, goarch: ppc64le, xray: linux-ppc64le }
 
-          # macOS: one universal binary (arm64 + x64).
-          - { name: macos-universal, kind: macos, os: macos-latest }
+          # macOS: one universal binary (arm64 + x64), of Netro and of Xray.
+          - { name: macos-universal, kind: macos, os: macos-latest, xray: macos-arm64-v8a macos-64 }
+    env:
+      XRAY_TAG: ${{ needs.xray.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
 
@@ -99,7 +121,8 @@ jobs:
             -out "../wails_windows_$GOARCH.syso")
           go build -tags production -trimpath -buildvcs=false \
             -ldflags="-w -s -H windowsgui -X $VERSION_PKG=$VERSION" -o bin/netro.exe
-          (cd bin && 7z a -tzip "../dist/$ARCHIVE.zip" netro.exe)
+          build/bundle-data.sh bin/data "$XRAY_TAG" ${{ matrix.xray }}
+          (cd bin && 7z a -tzip "../dist/$ARCHIVE.zip" netro.exe data)
 
       # ------------------------------------------------------------------ Linux
       - name: Build (Linux)
@@ -115,7 +138,8 @@ jobs:
           go build -tags production -trimpath -buildvcs=false \
             -ldflags="-w -s -X $VERSION_PKG=$VERSION" -o bin/netro
           file bin/netro
-          tar -C bin -czf "dist/$ARCHIVE.tar.gz" netro
+          build/bundle-data.sh bin/data "$XRAY_TAG" ${{ matrix.xray }}
+          tar -C bin -czf "dist/$ARCHIVE.tar.gz" netro data
 
       - name: Build (Linux, cgo-free)
         if: matrix.kind == 'linux-purego'
@@ -127,7 +151,8 @@ jobs:
           go build -tags production,purego -trimpath -buildvcs=false \
             -ldflags="-w -s -X $VERSION_PKG=$VERSION" -o bin/netro
           file bin/netro
-          tar -C bin -czf "dist/$ARCHIVE.tar.gz" netro
+          build/bundle-data.sh bin/data "$XRAY_TAG" ${{ matrix.xray }}
+          tar -C bin -czf "dist/$ARCHIVE.tar.gz" netro data
 
       # ------------------------------------------------------------------ macOS
       - name: Build (macOS)
@@ -158,6 +183,9 @@ jobs:
           # (docs/ROADMAP.md), so it is left out and the bundle uses icons.icns.
           /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$plist"
 
+          build/bundle-data.sh "$app/Contents/MacOS/data" "$XRAY_TAG" ${{ matrix.xray }}
+          lipo -info "$app/Contents/MacOS/data/xray/xray"
+
           # Ad-hoc signature: enough to run on Apple silicon, but not a
           # Developer ID, so Gatekeeper still asks on the first start.
           xattr -cr "$app"
@@ -174,10 +202,12 @@ jobs:
   release:
     name: Publish
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [xray, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      XRAY_TAG: ${{ needs.xray.outputs.tag }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -204,6 +234,8 @@ jobs:
 
           Netro 是便携程序，数据保存在程序旁边的 `data/` 目录里，请解压到当前用户可写的文件夹。
           EOF
+          echo '压缩包自带 `data/geo`（规则数据）和 `data/xray`（Xray 内核 '"${XRAY_TAG#v}"'），解压即可使用，之后可以在设置里更新。' >> notes.md
+          cat notes.md
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Netro $GITHUB_REF_NAME" \
             --notes-file notes.md --generate-notes --verify-tag

@@ -53,7 +53,10 @@ func notePath(dir string) string { return filepath.Join(dir, "installed.json") }
 
 // asset is the name of the release archive for this system, or "".
 func asset() string {
-	arch := map[string]string{"amd64": "64", "386": "32", "arm64": "arm64-v8a", "arm": "arm32-v7a"}[runtime.GOARCH]
+	arch := map[string]string{
+		"amd64": "64", "386": "32", "arm64": "arm64-v8a", "arm": "arm32-v7a",
+		"riscv64": "riscv64", "loong64": "loong64", "ppc64le": "ppc64le",
+	}[runtime.GOARCH]
 	if assetOS == "" || arch == "" {
 		return ""
 	}

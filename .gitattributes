@@ -1,0 +1,4 @@
+# LF everywhere, also in a Windows checkout: the shell scripts would not run
+# with CRLF, and what is embedded in the program should not depend on where
+# it was built.
+* text=auto eol=lf

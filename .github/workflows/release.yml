@@ -96,7 +96,7 @@ jobs:
             version="0.0.0-dev.${GITHUB_SHA::7}"
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "ARCHIVE=Netro-$version-${{ matrix.name }}" >> "$GITHUB_ENV"
+          echo "ARCHIVE=Netro-${{ matrix.name }}" >> "$GITHUB_ENV"
           mkdir -p bin dist
 
       # ---------------------------------------------------------------- Windows
@@ -227,10 +227,10 @@ jobs:
 
           | 系统 | 文件 | 说明 |
           | --- | --- | --- |
-          | Windows 10 / 11 | `Netro-*-windows-x64.zip`、`-x86.zip`、`-arm64.zip` | 解压后运行 `netro.exe` |
-          | Linux | `Netro-*-linux-x64.tar.gz`、`-arm64.tar.gz` | 需要 GTK 4.14+ 和 WebKitGTK 6.0（Ubuntu 24.04 / Debian 13 及以上） |
-          | macOS 12+（Intel / Apple 芯片） | `Netro-*-macos-universal.zip` | 未经 Apple 公证：解压后先执行 `xattr -cr Netro.app` 再打开 |
-          | Linux x86 / riscv64 / loong64 / ppc64le | `Netro-*-linux-*-experimental.tar.gz` | 实验性：用 Wails 的免 CGO 后端交叉编译 |
+          | Windows 10 / 11 | `Netro-windows-x64.zip`、`-x86.zip`、`-arm64.zip` | 解压后运行 `netro.exe` |
+          | Linux | `Netro-linux-x64.tar.gz`、`-arm64.tar.gz` | 需要 GTK 4.14+ 和 WebKitGTK 6.0（Ubuntu 24.04 / Debian 13 及以上） |
+          | macOS 12+（Intel / Apple 芯片） | `Netro-macos-universal.zip` | 未经 Apple 公证：解压后先执行 `xattr -cr Netro.app` 再打开 |
+          | Linux x86 / riscv64 / loong64 / ppc64le | `Netro-linux-*-experimental.tar.gz` | 实验性：用 Wails 的免 CGO 后端交叉编译 |
 
           Netro 是便携程序，数据保存在程序旁边的 `data/` 目录里，请解压到当前用户可写的文件夹。
           EOF

@@ -172,6 +172,23 @@ TUN 需要创建网卡和修改路由表，所有系统都要求特权：
   - 规则判为直连的目标会看到真实 IP，这是分流本身的含义：例如「绕过中国大陆」下，网页指定的 STUN 服务器如果在中国大陆 IP 上，就会直连。对 IP 敏感时请用「全局」规则。
 - **代理软件管不到的部分**：浏览器会把本机网卡上的地址作为 host candidate 写进 WebRTC 的连接信息，经网页自己的信令通道（走代理的 HTTPS）发给对方。局域网地址通常无害，但如果网卡上直接有**公网 IPv6 地址**（家庭宽带很常见）或公网 IPv4 地址，对方就能看到它；默认情况下浏览器用 mDNS 名字代替这些地址，网页一旦获得摄像头或麦克风权限就不再隐藏。这只能在浏览器里限制，例如 Chrome / Edge 的策略 `WebRtcIPHandling` 设为 `disable_non_proxied_udp`，Firefox 在 `about:config` 里把 `media.peerconnection.ice.default_address_only` 设为 `true`（或 `media.peerconnection.enabled` 设为 `false` 完全关闭 WebRTC）。
 
+## 更新记录
+
+### v0.1.6
+
+- macOS 的 TUN 模式开启「严格路由」时，用系统防火墙 pf 禁止非 root 程序绕开虚拟网卡访问公网，防止浏览器 WebRTC 经物理网卡泄露真实 IP（详见「WebRTC 与真实 IP」）。规则在断开时删除；Netro 异常退出后，下次启动时自动清除（记录在 `data/tunguard.active`）。
+
+### v0.1.5
+
+- Windows 的 TUN 模式开启「严格路由」时，用系统防火墙（WFP）禁止其他程序绕开虚拟网卡访问公网，防止浏览器 WebRTC 经物理网卡泄露真实 IP。Netro 和 Xray 内核、局域网、回环、DHCP 不受影响；只限制向外发起的连接；规则随连接存在，Netro 退出或崩溃时由系统自动删除。
+- 注意：开启「严格路由」后，同时运行的其他 VPN 访问公网也会被拦，需要并用时请关闭它。
+
+### v0.1.4
+
+- TUN 模式下 UDP 按每个数据包的目的地址分别走规则。之前同一个 socket 会沿用第一个包的决定，WebRTC 先连直连地址、再用同一个 socket 联系 STUN 服务器时会暴露真实 IP。
+- 未开启「代理 IPv6」时，IPv6 流量也进入虚拟网卡并被拒绝（DNS 除外），应用改用 IPv4，不再经本机 IPv6 绕过代理；三个系统行为一致。设置项「接管 IPv6」改名为「代理 IPv6」。
+- 系统代理模式的说明里注明：该模式只接管 TCP，不防 WebRTC 泄露。
+
 ## 文档
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) —— 架构、**跨平台开发规范**、测试方法（写代码前必读）

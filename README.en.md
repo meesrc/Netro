@@ -53,6 +53,23 @@ wails3 build    # production build, written to bin/
 
 The detailed guide (rule syntax, Xray servers, the data folder) is in the [Chinese README](README.md), and the documentation in [docs/](docs/) is in Chinese as well.
 
+## Changelog
+
+### v0.1.6
+
+- macOS: in TUN mode with strict routing on, pf rules stop programs not running as root from reaching public addresses around the virtual adapter, so WebRTC cannot reveal the real IP through the physical adapter. The rules are removed on disconnect, and at the next start after a crash (noted in `data/tunguard.active`).
+
+### v0.1.5
+
+- Windows: in TUN mode with strict routing on, Windows Filtering Platform rules stop other programs from reaching public addresses around the virtual adapter, so WebRTC cannot reveal the real IP through the physical adapter. Netro, its Xray core, the local network, loopback and DHCP are unaffected; only outgoing connections are filtered; Windows removes the rules when Netro exits or crashes.
+- Note: with strict routing on, another VPN running at the same time is cut off from the internet too; turn strict routing off to use both.
+
+### v0.1.4
+
+- TUN mode routes every UDP packet by its own destination. A socket used to keep the route of its first packet, so WebRTC could reveal the real IP by contacting a direct destination first and a STUN server afterwards.
+- With "Proxy IPv6" off, IPv6 is captured and refused (DNS excepted) instead of going around the proxy; apps fall back to IPv4, on all three systems. The setting "Capture IPv6" is now called "Proxy IPv6".
+- The description of system proxy mode now says that it covers TCP only and does not stop WebRTC leaks.
+
 ## License
 
 TUN mode depends on [sing-tun](https://github.com/SagerNet/sing-tun), which is released under GPL-3.0, so binaries of this project are distributed under GPL-3.0 (or a compatible license).

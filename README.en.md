@@ -57,11 +57,6 @@ The detailed guide (rule syntax, Xray servers, the data folder) is in the [Chine
 
 ## Changelog
 
-### v0.1.7
-
-- The version number in the source and packaging files is now 0.1.7, so builds made from source also show the right version in Settings.
-- The README shows screenshots of the interface and a changelog.
-
 ### v0.1.6
 
 - macOS: in TUN mode with strict routing on, pf rules stop programs not running as root from reaching public addresses around the virtual adapter, so WebRTC cannot reveal the real IP through the physical adapter. The rules are removed on disconnect, and at the next start after a crash (noted in `data/tunguard.active`).

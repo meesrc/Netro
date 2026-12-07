@@ -35,6 +35,12 @@ Put the program in a folder the current user can write to, because its settings 
 
 TUN mode needs elevated rights: administrator on Windows (the interface can restart itself elevated), and root or `sudo setcap cap_net_admin,cap_net_bind_service+ep ./netro` on Linux, root on macOS.
 
+### WebRTC and your real IP
+
+- **System proxy mode does not stop WebRTC leaks**: the system proxy covers TCP only, so UDP (WebRTC's STUN requests included) goes straight out of the network adapter. Use TUN mode when this matters.
+- **TUN mode** routes every UDP packet by its own destination, so a socket that first talks to a direct destination cannot carry later packets for proxied hosts around the proxy. UDP that should be proxied through an upstream without UDP (HTTP proxies, node chains) is refused or dropped, never sent directly. With "Proxy IPv6" off, IPv6 is captured and refused (DNS excepted) on all three systems, whether or not strict routing is on. Destinations that the rules send direct do see your real IP: under "Bypass mainland China", a STUN server on a Chinese IP is reached directly; use the "Global" rules if that matters.
+- **What no proxy can stop**: browsers put the addresses of the machine's own network adapters into WebRTC's connection offer, which the page sends over its own (proxied) signalling channel. A public IPv6 or IPv4 address on the adapter is therefore visible to the other side once a page has camera or microphone access (before that, browsers hide it behind an mDNS name). Limit this in the browser: the Chrome / Edge policy `WebRtcIPHandling` = `disable_non_proxied_udp`, or in Firefox `media.peerconnection.ice.default_address_only` = `true` (`media.peerconnection.enabled` = `false` turns WebRTC off).
+
 ## Build from source
 
 Go 1.27+ and the Wails v3 CLI are all that is needed:

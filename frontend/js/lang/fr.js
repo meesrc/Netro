@@ -46,7 +46,7 @@ export default {
 
   'mode.system': 'Proxy système',
   'mode.tun': 'Mode TUN',
-  'mode.system.desc': 'Configure le proxy système : les navigateurs et la plupart des applications l’utilisent automatiquement.',
+  'mode.system.desc': 'Configure le proxy système : les navigateurs et la plupart des applications l’utilisent automatiquement. Seul le TCP est couvert : l’UDP, comme WebRTC, contourne le proxy et peut révéler votre véritable IP. Utilisez le mode TUN pour éviter les fuites.',
   'mode.tun.desc': 'Crée une carte réseau virtuelle et capture tout le trafic, y compris celui des applications qui ignorent les paramètres de proxy.',
 
   'tun.needAdmin': 'Le mode TUN nécessite des privilèges élevés.',
@@ -228,8 +228,8 @@ export default {
   'settings.directDnsAuto': 'Automatique (DNS du système)',
   'settings.directDnsDesc': 'Interrogé sans le proxy pour les noms que les règles connectent directement, comme les sites de Chine continentale, afin qu’ils soient résolus vers des serveurs proches. Laissez vide pour utiliser les serveurs DNS configurés dans le système.',
   'settings.mtu': 'MTU',
-  'settings.ipv6': 'Capturer l’IPv6',
-  'settings.ipv6Desc': 'Si désactivé, les requêtes AAAA renvoient une réponse vide afin que le trafic ne puisse pas contourner le tunnel par IPv6.',
+  'settings.ipv6': 'Proxifier l’IPv6',
+  'settings.ipv6Desc': 'Si désactivé, les connexions IPv6 sont refusées dans le tunnel et les requêtes AAAA renvoient une réponse vide : les applications utilisent l’IPv4 et aucun trafic (WebRTC compris) ne peut contourner le proxy par IPv6.',
   'settings.strict': 'Routage strict',
   'settings.strictDesc': 'Empêche le trafic et le DNS de fuir hors du tunnel.',
   'settings.data': 'Données de routage',

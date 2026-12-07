@@ -157,6 +157,18 @@ TUN 需要创建网卡和修改路由表，所有系统都要求特权：
 
 上游是 HTTP 代理时无法转发 UDP：TUN 模式下 UDP（QUIC 等）会被拒绝，应用自动回退到 TCP。
 
+## WebRTC 与真实 IP
+
+浏览器的 WebRTC 用 UDP 向 STUN 服务器和通话对端报告自己的地址，网页借此可以拿到你的真实 IP。
+
+- **系统代理模式不防 WebRTC 泄露**：系统代理只对 TCP（HTTP/HTTPS）生效，UDP 直接从本机网卡发出；本地端口也不提供 UDP 转发。需要防泄露时请用 TUN 模式。
+- **TUN 模式**：
+  - UDP 按每个数据包的目的地址分别走规则：同一个 socket 先发往直连地址、再发往别处时，后面的包仍按自己的目的地走代理、直连或被拦截，不会沿用第一个包的决定。
+  - 要走代理而上游不支持 UDP（HTTP 代理、节点链）时，UDP 被拒绝或丢弃，绝不改为直连；此时 WebRTC 只能经 TURN over TCP 通话，或者连不上。
+  - 未开启「代理 IPv6」时，IPv6 流量同样进入虚拟网卡并被拒绝（DNS 查询除外，由本程序答复），应用改用 IPv4，不会经本机 IPv6 直接发出。三个系统行为一致，和「严格路由」开关无关。只有系统根本无法给虚拟网卡配置 IPv6、并且所有网卡都没有可路由的 IPv6 地址时，才会不带 IPv6 启动（日志里有提示）。
+  - 规则判为直连的目标会看到真实 IP，这是分流本身的含义：例如「绕过中国大陆」下，网页指定的 STUN 服务器如果在中国大陆 IP 上，就会直连。对 IP 敏感时请用「全局」规则。
+- **代理软件管不到的部分**：浏览器会把本机网卡上的地址作为 host candidate 写进 WebRTC 的连接信息，经网页自己的信令通道（走代理的 HTTPS）发给对方。局域网地址通常无害，但如果网卡上直接有**公网 IPv6 地址**（家庭宽带很常见）或公网 IPv4 地址，对方就能看到它；默认情况下浏览器用 mDNS 名字代替这些地址，网页一旦获得摄像头或麦克风权限就不再隐藏。这只能在浏览器里限制，例如 Chrome / Edge 的策略 `WebRtcIPHandling` 设为 `disable_non_proxied_udp`，Firefox 在 `about:config` 里把 `media.peerconnection.ice.default_address_only` 设为 `true`（或 `media.peerconnection.enabled` 设为 `false` 完全关闭 WebRTC）。
+
 ## 文档
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) —— 架构、**跨平台开发规范**、测试方法（写代码前必读）

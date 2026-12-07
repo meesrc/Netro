@@ -380,17 +380,3 @@ func (d *Dialer) UDPAllowed(source, destination netip.AddrPort, sniffed string) 
 		return d.Proxy.SupportsUDP()
 	}
 }
-
-// ListenPacketTo opens the UDP transport for a flow whose first packet goes
-// to destination. Later packets of the same flow use the same transport.
-// sniffed is the host name found in the flow's opening packets, or "".
-func (d *Dialer) ListenPacketTo(ctx context.Context, destination netip.AddrPort, sniffed string) (outbound.PacketConn, error) {
-	switch action, _ := d.decideNamed(ctx, destination.Addr().String(), sniffed); action {
-	case config.ActionBlock:
-		return nil, ErrBlocked
-	case config.ActionDirect:
-		return d.Direct.ListenPacket(ctx, destination.Addr().Unmap().Is6())
-	default:
-		return d.Proxy.ListenPacket(ctx)
-	}
-}

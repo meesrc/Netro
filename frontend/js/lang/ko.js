@@ -46,7 +46,7 @@ export default {
 
   'mode.system': '시스템 프록시',
   'mode.tun': 'TUN 모드',
-  'mode.system.desc': '시스템 프록시를 설정하여 브라우저와 대부분의 앱이 자동으로 프록시를 사용합니다.',
+  'mode.system.desc': '시스템 프록시를 설정하여 브라우저와 대부분의 앱이 자동으로 프록시를 사용합니다. TCP만 처리하므로 WebRTC 같은 UDP 트래픽은 프록시를 거치지 않아 실제 IP가 노출될 수 있습니다. 유출을 막으려면 TUN 모드를 사용하세요.',
   'mode.tun.desc': '가상 네트워크 어댑터를 만들어 프록시 설정을 무시하는 앱을 포함한 모든 트래픽을 처리합니다.',
 
   'tun.needAdmin': 'TUN 모드에는 관리자 권한이 필요합니다.',
@@ -228,8 +228,8 @@ export default {
   'settings.directDnsAuto': '자동(시스템 DNS)',
   'settings.directDnsDesc': '중국 본토 사이트처럼 규칙에 따라 직접 연결하는 이름을 프록시 없이 조회하여 가까운 서버로 해석되게 합니다. 비워 두면 시스템에 설정된 DNS 서버를 사용합니다.',
   'settings.mtu': 'MTU',
-  'settings.ipv6': 'IPv6 캡처',
-  'settings.ipv6Desc': '끄면 AAAA 조회가 빈 결과를 반환하여 트래픽이 IPv6로 터널을 우회하지 못합니다.',
+  'settings.ipv6': 'IPv6 프록시',
+  'settings.ipv6Desc': '끄면 IPv6 연결은 터널 안에서 거부되고 AAAA 조회는 빈 결과를 반환합니다. 앱은 IPv4를 사용하며 어떤 트래픽(WebRTC 포함)도 IPv6로 프록시를 우회하지 못합니다.',
   'settings.strict': '엄격한 라우팅',
   'settings.strictDesc': '트래픽과 DNS가 터널 밖으로 유출되지 않게 합니다.',
   'settings.data': '라우팅 데이터',

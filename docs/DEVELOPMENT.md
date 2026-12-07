@@ -53,6 +53,8 @@ frontend (JS)   ──调用 / 事件────▶  internal/service   面向�
 
 几个容易踩坑的设计点：
 
+- **UDP 逐包选路**：sing-tun 按「本地地址」合并 UDP（一个 socket 发往多个目的地是同一个流，只调用一次 `NewPacketConnectionEx`），而 `JudgeFlow` 按（协议, 源, 目的）对每个新组合各调用一次。所以 `route.Dialer.ListenPacketTo` 返回的 `udpFlow` 必须对每个目的地址单独按规则决定：代理一条 UDP 关联、直连按地址族各一个 socket，用到时才打开，三者收到的包合并给 `ReadFrom`；被拦截或没有出口（上游不支持 UDP）的包丢弃而不是改走别的出口。否则 WebRTC 这类先发往直连地址、再用同一个 socket 联系 STUN 服务器和对端的程序会把真实 IP 交出去。`WriteTo` 只在流已关闭时返回错误，单个目的地发送失败不结束整个流。
+- **IPv6 不代理时也要接管**：只靠 AAAA 置空挡不住直接用 IPv6 字面量的程序（WebRTC 的对端地址就是字面量），而 sing-tun 的严格路由在 Windows（WFP）和 Linux（unreachable 规则）上会封掉 IPv6、在 macOS 上不会，关掉严格路由三个系统都会漏。因此虚拟网卡总是带 IPv6 地址和路由，`Tun.IPv6` 关闭时由 `handler.JudgeFlow` 拒绝所有 IPv6（53 端口的 DNS 除外）。给网卡配 IPv6 失败时（系统关闭了 IPv6），只有 `hasRoutableIPv6` 为假才退回不带 IPv6 的网卡。
 - **防回环**：TUN 开启后，发往上游代理的 socket 必须绑定到物理网卡（`tunnel.Monitor.Control`），否则会被路由回 TUN 形成死循环。
 - **代理域名预解析**：TUN 模式在建网卡之前把代理服务器域名解析成 IP 并固定使用，否则“解析代理域名”本身又要走代理。
 - **DNS**：TUN 捕获的 53 端口 UDP 查询被劫持，改用 DNS-over-TCP 经代理发往远程 DNS（默认 1.1.1.1），所以 HTTP 代理也能用。**分流**：`route.Router.DirectByName` 判为直连的名字（第一条命中的域名规则是 direct，例如 `geosite,cn`）改由 `dns.Direct` 不经代理查询直连 DNS（按顺序逐个尝试，先 UDP，截断或无响应时改 TCP，socket 绑定物理网卡），全部失败时回退到远程 DNS。直连 DNS 默认是系统 DNS，由 `internal/sysdns` 在建网卡之前读取：Windows 用 `GetAdaptersAddresses`（有默认网关的网卡优先），Linux 读 resolv.conf（优先 systemd-resolved 和 NetworkManager 给出的真实上游），macOS 用 `scutil --dns` 加 `/etc/resolv.conf`。会话期间 `engine.dnsWatcher` 订阅 `tunnel.Monitor.OnNetworkChange`，事件平息 2 秒后重新读取；有变化就替换服务器并清空 DNS 缓存，读不到（断网中）则保留原值。此时 TUN 已经存在，系统可能把 TUN 网卡自己的 DNS 也列出来，所以要按 `tunnel.Addresses()` 过滤掉。不能直接调用系统解析器：TUN 开启后它的查询会被我们自己劫持，形成递归；出于同样的原因，回环地址上的解析器（127.0.0.53 等）会被过滤掉。未接管 IPv6 时 AAAA 返回空，防止经 IPv6 绕过。

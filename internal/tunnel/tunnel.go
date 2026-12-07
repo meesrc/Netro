@@ -143,22 +143,28 @@ type Dialer interface {
 	// DialNamed opens a TCP stream to address; sniffed is the host name
 	// found in the connection's first bytes, or "".
 	DialNamed(ctx context.Context, network, address, sniffed string) (net.Conn, error)
-	// UDPAllowed is asked before a UDP flow is accepted. It runs on the
-	// packet path and must not block. sniffed is the host name found in
-	// the flow's first packet, or "".
+	// UDPAllowed is asked before packets from one local address to one
+	// destination are accepted. It runs on the packet path and must not
+	// block. sniffed is the host name found in the first packet, or "".
 	UDPAllowed(source, destination netip.AddrPort, sniffed string) bool
-	// ListenPacketTo opens the transport for a UDP flow; sniffed is the
-	// host name found in its opening packets, or "".
+	// ListenPacketTo opens the transport for a UDP flow, which is everything
+	// one local address sends; destination is where its first packet goes
+	// and sniffed the host name found in its opening packets, or "". The
+	// transport must route every packet by its own destination: one socket
+	// can talk to hosts that are proxied and hosts that are not.
 	ListenPacketTo(ctx context.Context, destination netip.AddrPort, sniffed string) (outbound.PacketConn, error)
 }
 
 // Options configures a Service.
 type Options struct {
-	Monitor     *Monitor
-	Dialer      Dialer
-	Resolver    *dns.Resolver
-	Log         *logx.Log
-	MTU         int
+	Monitor  *Monitor
+	Dialer   Dialer
+	Resolver *dns.Resolver
+	Log      *logx.Log
+	MTU      int
+	// IPv6 sends IPv6 traffic on like IPv4. Without it IPv6 is still
+	// captured, and refused: left to the system, it would go out over the
+	// physical network around the proxy.
 	IPv6        bool
 	StrictRoute bool
 }
@@ -174,6 +180,49 @@ type Service struct {
 
 // Start creates the device, installs routes and begins forwarding.
 func Start(opts Options) (*Service, error) {
+	s, err := start(opts, true)
+	if err == nil || opts.IPv6 {
+		return s, err
+	}
+	// IPv6 is captured only to be refused. A system that cannot give the
+	// device an IPv6 address usually has IPv6 turned off; then there is no
+	// IPv6 to leak and the device can do without. Not so if some interface
+	// does have an IPv6 address that reaches beyond the local link.
+	if hasRoutableIPv6() {
+		return nil, err
+	}
+	s, err2 := start(opts, false)
+	if err2 != nil {
+		return nil, err
+	}
+	opts.Log.Warnf("TUN device created without IPv6 (%v); this system has no routable IPv6 address", err)
+	return s, nil
+}
+
+// hasRoutableIPv6 reports whether any interface has an IPv6 address other
+// than loopback and link-local ones, that is, whether IPv6 traffic could
+// leave this machine for the internet.
+func hasRoutableIPv6() bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return true // cannot tell: assume the worst
+	}
+	for _, a := range addrs {
+		prefix, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			continue
+		}
+		ip := prefix.Addr()
+		if ip.Is6() && !ip.Is4In6() && ip.IsGlobalUnicast() {
+			return true
+		}
+	}
+	return false
+}
+
+// start is Start with or without an IPv6 address (and so IPv6 routes) on
+// the device.
+func start(opts Options, withIPv6 bool) (*Service, error) {
 	logger := singLogger{opts.Log}
 	tunOptions := tun.Options{
 		Name:             tun.CalculateInterfaceName("netro"),
@@ -185,7 +234,7 @@ func Start(opts Options) (*Service, error) {
 		InterfaceMonitor: opts.Monitor.iface,
 		Logger:           logger,
 	}
-	if opts.IPv6 {
+	if withIPv6 {
 		tunOptions.Inet6Address = []netip.Prefix{inet6Address}
 	}
 
@@ -194,7 +243,7 @@ func Start(opts Options) (*Service, error) {
 		return nil, fmt.Errorf("create tun device: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &handler{ctx: ctx, dialer: opts.Dialer, resolver: opts.Resolver, log: opts.Log}
+	h := &handler{ctx: ctx, dialer: opts.Dialer, resolver: opts.Resolver, log: opts.Log, ipv6: opts.IPv6}
 	// An empty stack name lets sing-tun pick: "mixed" when built with the
 	// with_gvisor tag, otherwise the dependency-free "system" stack.
 	stack, err := tun.NewStack("", tun.StackOptions{
@@ -242,14 +291,25 @@ type handler struct {
 	dialer   Dialer
 	resolver *dns.Resolver
 	log      *logx.Log
+	// ipv6: IPv6 traffic is sent on. Otherwise it is refused.
+	ipv6 bool
 }
 
-// JudgeFlow is called once per new flow, before a connection is built.
+// JudgeFlow is called for the first packet between a local address and a
+// destination (protocol, source, destination), before anything is built.
+// Every packet the device captures goes through here first.
 func (h *handler) JudgeFlow(network uint8, source, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
+	if network == protoUDP && destination.Port() == 53 {
+		// Answered by our resolver, so also fine over IPv6.
+		return tun.FlowVerdict{Action: tun.ActionHijackDNS}
+	}
+	if !h.ipv6 && destination.Addr().Is6() && !destination.Addr().Is4In6() {
+		// IPv6 is not proxied. Refusing it (TCP reset, ICMPv6 unreachable)
+		// makes programs fall back to IPv4 at once; WebRTC in particular
+		// would otherwise reach STUN servers and peers over IPv6 directly.
+		return tun.FlowVerdict{Action: tun.ActionReject}
+	}
 	if network == protoUDP {
-		if destination.Port() == 53 {
-			return tun.FlowVerdict{Action: tun.ActionHijackDNS}
-		}
 		// A QUIC handshake names the site. When the name is already in
 		// the first packet, a flow that a domain rule blocks (or sends to
 		// a proxy without UDP) is refused right here.
@@ -318,8 +378,9 @@ func (h *handler) NewConnectionEx(ctx context.Context, conn net.Conn, source, de
 	}
 }
 
-// NewPacketConnectionEx proxies one captured UDP flow through a UDP
-// association of the upstream proxy.
+// NewPacketConnectionEx carries one captured UDP flow: all that one local
+// address sends, to whichever destinations. up routes each packet by its
+// own destination (see Dialer.ListenPacketTo).
 func (h *handler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
 	var closeErr error
 	defer func() {
@@ -415,7 +476,8 @@ type heldPacket struct {
 // server name of the QUIC handshake in them ("" if there is none), plus the
 // packets it read. Anything that is not QUIC is recognised from its first
 // packet, so only a QUIC hello that spans several packets makes this wait,
-// and those packets are sent together.
+// and those packets are sent together. The name is that of the first
+// packet's destination: holding stops at a packet for another one.
 func (h *handler) sniffPackets(conn N.PacketConn) (string, []heldPacket, error) {
 	if !h.dialer.NeedsDomain() {
 		return "", nil, nil
@@ -441,6 +503,9 @@ func (h *handler) sniffPackets(conn N.PacketConn) (string, []heldPacket, error) 
 		data := append([]byte(nil), packet.Bytes()...)
 		packet.Release()
 		held = append(held, heldPacket{data: data, to: to})
+		if len(held) > 1 && to != held[0].to {
+			break
+		}
 		if name, done := q.Add(data); done {
 			return name, held, nil
 		}

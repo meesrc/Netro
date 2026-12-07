@@ -46,7 +46,7 @@ export default {
 
   'mode.system': '系统代理',
   'mode.tun': 'TUN模式',
-  'mode.system.desc': '自动设置系统代理，浏览器和大多数应用会直接生效。',
+  'mode.system.desc': '自动设置系统代理，浏览器和大多数应用会直接生效。只接管 TCP：WebRTC 等 UDP 流量不经过代理，可能暴露真实 IP；要防止泄露请用 TUN模式。',
   'mode.tun.desc': '创建虚拟网卡接管全部流量，不认系统代理的应用也能走代理。',
 
   'tun.needAdmin': 'TUN模式需要管理员权限。',
@@ -228,8 +228,8 @@ export default {
   'settings.directDnsAuto': '自动（系统 DNS）',
   'settings.directDnsDesc': '规则里按域名直连的网站（如国内域名）不经代理、用它解析，以拿到就近的节点。留空则自动使用系统里配置的 DNS。',
   'settings.mtu': 'MTU',
-  'settings.ipv6': '接管 IPv6',
-  'settings.ipv6Desc': '关闭时 AAAA 查询返回空结果，防止流量经 IPv6 绕过隧道。',
+  'settings.ipv6': '代理 IPv6',
+  'settings.ipv6Desc': '关闭时 IPv6 连接在隧道内被拒绝、AAAA 查询返回空结果，应用改用 IPv4，任何流量（包括 WebRTC）都无法经 IPv6 绕过代理。',
   'settings.strict': '严格路由',
   'settings.strictDesc': '防止流量与 DNS 绕过隧道泄露。',
   'settings.data': '规则数据',

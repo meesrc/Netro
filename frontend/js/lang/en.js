@@ -46,7 +46,7 @@ export default {
 
   'mode.system': 'System proxy',
   'mode.tun': 'TUN mode',
-  'mode.system.desc': 'Sets the system proxy, so browsers and most apps use it automatically.',
+  'mode.system.desc': 'Sets the system proxy, so browsers and most apps use it automatically. Only TCP is covered: UDP such as WebRTC bypasses the proxy and can reveal your real IP. Use TUN mode to prevent leaks.',
   'mode.tun.desc': 'Creates a virtual network adapter and captures all traffic, including apps that ignore proxy settings.',
 
   'tun.needAdmin': 'TUN mode needs elevated privileges.',
@@ -228,8 +228,8 @@ export default {
   'settings.directDnsAuto': 'Automatic (system DNS)',
   'settings.directDnsDesc': 'Queried without the proxy for names the rules connect directly, such as mainland China sites, so they resolve to nearby servers. Leave empty to use the DNS servers configured in the system.',
   'settings.mtu': 'MTU',
-  'settings.ipv6': 'Capture IPv6',
-  'settings.ipv6Desc': 'When off, AAAA lookups return empty so traffic cannot bypass the tunnel over IPv6.',
+  'settings.ipv6': 'Proxy IPv6',
+  'settings.ipv6Desc': 'When off, IPv6 connections are refused inside the tunnel and AAAA lookups return empty, so apps use IPv4 and no traffic (WebRTC included) can bypass the proxy over IPv6.',
   'settings.strict': 'Strict route',
   'settings.strictDesc': 'Prevents traffic and DNS from leaking around the tunnel.',
   'settings.data': 'Routing data',

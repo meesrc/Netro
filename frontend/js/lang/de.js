@@ -46,7 +46,7 @@ export default {
 
   'mode.system': 'Systemproxy',
   'mode.tun': 'TUN-Modus',
-  'mode.system.desc': 'Setzt den Systemproxy, sodass Browser und die meisten Apps ihn automatisch verwenden.',
+  'mode.system.desc': 'Setzt den Systemproxy, sodass Browser und die meisten Apps ihn automatisch verwenden. Nur TCP wird erfasst: UDP wie WebRTC umgeht den Proxy und kann Ihre echte IP verraten. Verwenden Sie den TUN-Modus, um Lecks zu verhindern.',
   'mode.tun.desc': 'Erstellt einen virtuellen Netzwerkadapter und erfasst den gesamten Datenverkehr, auch von Apps, die Proxy-Einstellungen ignorieren.',
 
   'tun.needAdmin': 'Der TUN-Modus benötigt erhöhte Rechte.',
@@ -228,8 +228,8 @@ export default {
   'settings.directDnsAuto': 'Automatisch (System-DNS)',
   'settings.directDnsDesc': 'Wird ohne Proxy für Namen abgefragt, die laut Regeln direkt verbunden werden, etwa Websites in Festlandchina, damit sie zu nahegelegenen Servern aufgelöst werden. Leer lassen, um die im System eingestellten DNS-Server zu verwenden.',
   'settings.mtu': 'MTU',
-  'settings.ipv6': 'IPv6 erfassen',
-  'settings.ipv6Desc': 'Wenn aus, liefern AAAA-Abfragen ein leeres Ergebnis, damit kein Datenverkehr den Tunnel über IPv6 umgehen kann.',
+  'settings.ipv6': 'IPv6 über den Proxy',
+  'settings.ipv6Desc': 'Wenn aus, werden IPv6-Verbindungen im Tunnel abgewiesen und AAAA-Abfragen liefern ein leeres Ergebnis: Apps verwenden IPv4, und kein Datenverkehr (auch nicht WebRTC) kann den Proxy über IPv6 umgehen.',
   'settings.strict': 'Strikte Route',
   'settings.strictDesc': 'Verhindert, dass Datenverkehr und DNS am Tunnel vorbeigehen.',
   'settings.data': 'Routing-Daten',

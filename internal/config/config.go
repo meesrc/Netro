@@ -89,7 +89,9 @@ type TunSettings struct {
 	DirectDNS string `json:"directDns"`
 	// MTU of the TUN device.
 	MTU int `json:"mtu"`
-	// IPv6 also captures IPv6 traffic.
+	// IPv6 sends IPv6 traffic through the proxy too. Without it IPv6 is
+	// still captured, and refused, so that nothing goes around the proxy
+	// over IPv6.
 	IPv6 bool `json:"ipv6"`
 	// StrictRoute prevents traffic (notably DNS on Windows) from leaking
 	// around the TUN device.

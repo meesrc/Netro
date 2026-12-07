@@ -46,7 +46,7 @@ export default {
 
   'mode.system': 'システムプロキシ',
   'mode.tun': 'TUN モード',
-  'mode.system.desc': 'システムプロキシを設定します。ブラウザーやほとんどのアプリが自動的に使用します。',
+  'mode.system.desc': 'システムプロキシを設定します。ブラウザーやほとんどのアプリが自動的に使用します。対象は TCP のみで、WebRTC などの UDP 通信はプロキシを通らず、実際の IP が漏れる可能性があります。漏えいを防ぐには TUN モードを使ってください。',
   'mode.tun.desc': '仮想ネットワークアダプターを作成し、プロキシ設定を無視するアプリも含めてすべての通信を取り込みます。',
 
   'tun.needAdmin': 'TUN モードには管理者権限が必要です。',
@@ -228,8 +228,8 @@ export default {
   'settings.directDnsAuto': '自動（システムの DNS）',
   'settings.directDnsDesc': '中国本土のサイトなど、ルールで直接接続になる名前をプロキシを使わずに問い合わせ、近くのサーバーに解決されるようにします。空欄にすると、システムに設定されている DNS サーバーを使います。',
   'settings.mtu': 'MTU',
-  'settings.ipv6': 'IPv6 を取り込む',
-  'settings.ipv6Desc': 'オフの場合、AAAA の問い合わせには空の結果を返し、通信が IPv6 でトンネルを迂回できないようにします。',
+  'settings.ipv6': 'IPv6 をプロキシ',
+  'settings.ipv6Desc': 'オフの場合、IPv6 の接続はトンネル内で拒否され、AAAA の問い合わせには空の結果を返します。アプリは IPv4 を使い、どの通信（WebRTC を含む）も IPv6 でプロキシを迂回できません。',
   'settings.strict': '厳格なルーティング',
   'settings.strictDesc': '通信と DNS がトンネルの外に漏れるのを防ぎます。',
   'settings.data': 'ルーティングデータ',

@@ -70,6 +70,9 @@ type Engine struct {
 	marker string
 	// xrayDir is where the Xray core lives (data/xray).
 	xrayDir string
+	// guardState notes leak-guard rules that would outlive a crash (macOS's
+	// pf rules); see tunnel.RecoverGuard.
+	guardState string
 
 	mu      sync.Mutex
 	session *session
@@ -111,8 +114,16 @@ func New(log *logx.Log, stateDir string) *Engine {
 	if stateDir != "" {
 		e.marker = filepath.Join(stateDir, "sysproxy.active")
 		e.xrayDir = filepath.Join(stateDir, "xray")
+		e.guardState = filepath.Join(stateDir, "tunguard.active")
 	}
 	return e
+}
+
+// RecoverTunGuard removes the leak-guard rules of a previous run that
+// crashed in TUN mode. On macOS they would otherwise keep every program off
+// the internet, the TUN device being gone.
+func (e *Engine) RecoverTunGuard() {
+	tunnel.RecoverGuard(e.guardState, e.log)
 }
 
 // RecoverSystemProxy turns the system proxy off if a previous run crashed
@@ -350,6 +361,7 @@ func (e *Engine) Start(opts Options) error {
 		}
 		sess.tun, err = tunnel.Start(tunnel.Options{
 			Exempt:      exempt,
+			GuardState:  e.guardState,
 			Monitor:     sess.monitor,
 			Dialer:      sess.dialer,
 			Resolver:    resolver,

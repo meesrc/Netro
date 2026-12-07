@@ -43,7 +43,10 @@ type Options struct {
 	IPv6        bool
 	StrictRoute bool
 	Exempt      []string
+	GuardState  string
 }
+
+func RecoverGuard(string, *logx.Log) {}
 
 type Service struct{}
 

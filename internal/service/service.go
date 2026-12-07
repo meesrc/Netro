@@ -165,6 +165,7 @@ func New() (*Service, error) {
 // ServiceStartup is called by Wails when the application starts.
 func (s *Service) ServiceStartup(ctx context.Context, options application.ServiceOptions) error {
 	s.engine.RecoverSystemProxy()
+	s.engine.RecoverTunGuard()
 	s.log.Infof("Netro %s started on %s/%s", Version, runtime.GOOS, runtime.GOARCH)
 	go s.tick()
 	go s.refreshSubscriptions()

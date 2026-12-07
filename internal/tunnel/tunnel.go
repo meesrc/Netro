@@ -167,13 +167,16 @@ type Options struct {
 	// physical network around the proxy.
 	IPv6 bool
 	// StrictRoute keeps traffic from going around the device: the routing
-	// rules of sing-tun, and on Windows also the leak guard (see
-	// guard_windows.go).
+	// rules of sing-tun, and on Windows and macOS also the leak guard (see
+	// guard.go).
 	StrictRoute bool
 	// Exempt lists programs (by path) that the leak guard lets go around
 	// the device, besides Netro itself: those Netro runs, such as the Xray
-	// core.
+	// core. (On macOS the guard exempts programs run as root instead.)
 	Exempt []string
+	// GuardState is a file where the leak guard notes rules that would
+	// outlive a crash (macOS), for RecoverGuard. Empty: not noted.
+	GuardState string
 }
 
 // Service is a running TUN device plus the userspace network stack that
@@ -281,9 +284,13 @@ func start(opts Options, withIPv6 bool) (*Service, error) {
 		device.Close()
 		return nil, fmt.Errorf("configure routes: %w", err)
 	}
+	name := tunOptions.Name
+	if actual, err := device.Name(); err == nil && actual != "" {
+		name = actual
+	}
 	var g *guard
 	if opts.StrictRoute {
-		g, err = startGuard(tunOptions.Name, opts.Exempt, opts.Log)
+		g, err = startGuard(name, opts)
 		if err != nil {
 			cancel()
 			stack.Close()
@@ -291,7 +298,7 @@ func start(opts Options, withIPv6 bool) (*Service, error) {
 			return nil, err
 		}
 	}
-	return &Service{cancel: cancel, device: device, stack: stack, guard: g, name: tunOptions.Name}, nil
+	return &Service{cancel: cancel, device: device, stack: stack, guard: g, name: name}, nil
 }
 
 // Name returns the interface name.

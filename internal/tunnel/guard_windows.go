@@ -165,33 +165,15 @@ func fwpCall(proc *windows.LazyProc, args ...uintptr) error {
 	return nil
 }
 
-// Ranges that stay on the local network (or this machine) and so reveal
-// nothing to the internet. Traffic to them may use any interface.
-var (
-	localPrefixes4 = []netip.Prefix{
-		netip.MustParsePrefix("10.0.0.0/8"),
-		netip.MustParsePrefix("172.16.0.0/12"),
-		netip.MustParsePrefix("192.168.0.0/16"),
-		netip.MustParsePrefix("169.254.0.0/16"), // link-local
-		netip.MustParsePrefix("100.64.0.0/10"),  // carrier-grade NAT, the ISP's side
-		netip.MustParsePrefix("224.0.0.0/4"),    // multicast
-		netip.MustParsePrefix("255.255.255.255/32"),
-	}
-	localPrefixes6 = []netip.Prefix{
-		netip.MustParsePrefix("fe80::/10"), // link-local
-		netip.MustParsePrefix("fc00::/7"),  // unique local
-		netip.MustParsePrefix("ff00::/8"),  // multicast (neighbour discovery, DHCPv6)
-	}
-)
-
 // guard is an installed set of WFP rules; see the top of this file.
 type guard struct {
 	session uintptr
 }
 
-// startGuard installs the rules for the TUN device named ifName. Programs
-// at the paths in exempt may go around it, like Netro itself.
-func startGuard(ifName string, exempt []string, log *logx.Log) (*guard, error) {
+// startGuard installs the rules for the TUN device named ifName. Netro and
+// the programs in opts.Exempt may go around it. Nothing is kept on disk:
+// the rules cannot outlive the process.
+func startGuard(ifName string, opts Options) (*guard, error) {
 	luid, err := interfaceLUID(ifName)
 	if err != nil {
 		return nil, err
@@ -200,12 +182,16 @@ func startGuard(ifName string, exempt []string, log *logx.Log) (*guard, error) {
 	if err != nil {
 		return nil, err
 	}
-	g, err := installGuard(luid, append([]string{self}, exempt...), log)
+	g, err := installGuard(luid, append([]string{self}, opts.Exempt...), opts.Log)
 	if err != nil {
 		return nil, fmt.Errorf("block traffic around the tunnel: %w", err)
 	}
 	return g, nil
 }
+
+// RecoverGuard has nothing to do on Windows: the rules of a crashed run went
+// with its WFP session.
+func RecoverGuard(string, *logx.Log) {}
 
 // interfaceLUID returns the locally unique identifier of an interface.
 func interfaceLUID(name string) (uint64, error) {

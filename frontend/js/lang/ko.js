@@ -231,7 +231,7 @@ export default {
   'settings.ipv6': 'IPv6 프록시',
   'settings.ipv6Desc': '끄면 IPv6 연결은 터널 안에서 거부되고 AAAA 조회는 빈 결과를 반환합니다. 앱은 IPv4를 사용하며 어떤 트래픽(WebRTC 포함)도 IPv6로 프록시를 우회하지 못합니다.',
   'settings.strict': '엄격한 라우팅',
-  'settings.strictDesc': '트래픽과 DNS가 터널 밖으로 유출되지 않게 합니다. Windows에서는 다른 프로그램이 가상 어댑터를 우회해 인터넷에 접속하는 것도 막습니다(로컬 네트워크는 영향 없음). 동시에 실행 중인 다른 VPN이 작동하지 않을 수 있습니다.',
+  'settings.strictDesc': '트래픽과 DNS가 터널 밖으로 유출되지 않게 합니다. Windows와 macOS에서는 다른 프로그램이 가상 어댑터를 우회해 인터넷에 접속하는 것도 막습니다(로컬 네트워크는 영향 없음). 동시에 실행 중인 다른 VPN이 작동하지 않을 수 있습니다.',
   'settings.data': '라우팅 데이터',
   'settings.geo': 'geoip 및 geosite 데이터',
   'settings.geoDesc': '중국 본토 IP 범위(APNIC 제공)와 기본 제공 도메인 목록(v2fly/domain-list-community 제공)입니다. 업데이트하면 둘 다 원본에서 다운로드하며, 사용 중인 규칙은 다시 연결하지 않고 새 데이터로 전환됩니다.',

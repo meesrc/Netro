@@ -138,6 +138,7 @@ go run ./cmd/devproxy -listen 127.0.0.1:18080
 | `data/sysproxy.active` | 系统代理生效期间的标记，用于崩溃后恢复 |
 | `data/rules/` | 规则订阅下载下来的列表 |
 | `data/geo/` | 正在使用的 geoip / geosite 数据：首次启动时写入随程序附带的那份，在线更新后换成新下载的。删掉会在下次启动时重新写入 |
+| `data/tunguard.active` | 只在 macOS 的 TUN 模式（开启严格路由）连接期间存在：记着加载的 pf 规则，异常退出后下次启动据此清除 |
 | `data/sysproxy.active` | 只在系统代理模式连接期间存在：记着连接前的系统代理设置，断开时据此还原；程序异常退出后下次启动也靠它还原 |
 | `data/xray/` | 下载的 Xray 内核（`xray` / `xray.exe`）和记录其版本与来源的 `installed.json`。只有用到 Xray 类型的服务器时才有；删掉后需要重新获取 |
 | `data/config.json.bad-*` | 配置文件损坏时被保留下来的原文件（平时没有） |
@@ -167,6 +168,7 @@ TUN 需要创建网卡和修改路由表，所有系统都要求特权：
   - 要走代理而上游不支持 UDP（HTTP 代理、节点链）时，UDP 被拒绝或丢弃，绝不改为直连；此时 WebRTC 只能经 TURN over TCP 通话，或者连不上。
   - 未开启「代理 IPv6」时，IPv6 流量同样进入虚拟网卡并被拒绝（DNS 查询除外，由本程序答复），应用改用 IPv4，不会经本机 IPv6 直接发出。三个系统行为一致，和「严格路由」开关无关。只有系统根本无法给虚拟网卡配置 IPv6、并且所有网卡都没有可路由的 IPv6 地址时，才会不带 IPv6 启动（日志里有提示）。
   - Windows 上开启「严格路由」（默认开启）时，用系统防火墙（WFP）禁止其他程序绕开虚拟网卡访问公网。浏览器的 WebRTC 会把 socket 绑定在物理网卡的地址上，Windows 会让这类包直接从物理网卡发出、不经过 TUN，没有这道防火墙就会泄露真实 IP。Netro 自己和它启动的 Xray 内核不受限制；局域网、回环、组播 / 广播和 DHCP 照常放行；只限制向外发起的连接，本机对外提供的服务（如远程桌面）不受影响。规则随连接建立、断开即删除，Netro 异常退出时也由系统自动删除。副作用：同时运行的其他 VPN 发往公网的流量也会被拦，需要并用时关闭「严格路由」。
+  - macOS 上同样随「严格路由」开启，用系统防火墙 pf 实现：规则放在系统自带配置会读取的 `com.apple/netro` 锚点里，不改 `/etc/pf.conf`。以 root 身份运行的程序（Netro 自己、Xray 内核和系统服务）不受限制，其余程序新建的、不经虚拟网卡发往公网的连接被拒绝；局域网和回环照常放行，外部连进本机的 TCP 连接不受影响。pf 规则不会随进程退出消失，所以 Netro 在 `data/tunguard.active` 里记下它们，异常退出后下次启动时自动清除——在那之前本机除 root 程序外都上不了网，可以重新打开 Netro，或执行 `sudo pfctl -a com.apple/netro -F rules`。
   - 规则判为直连的目标会看到真实 IP，这是分流本身的含义：例如「绕过中国大陆」下，网页指定的 STUN 服务器如果在中国大陆 IP 上，就会直连。对 IP 敏感时请用「全局」规则。
 - **代理软件管不到的部分**：浏览器会把本机网卡上的地址作为 host candidate 写进 WebRTC 的连接信息，经网页自己的信令通道（走代理的 HTTPS）发给对方。局域网地址通常无害，但如果网卡上直接有**公网 IPv6 地址**（家庭宽带很常见）或公网 IPv4 地址，对方就能看到它；默认情况下浏览器用 mDNS 名字代替这些地址，网页一旦获得摄像头或麦克风权限就不再隐藏。这只能在浏览器里限制，例如 Chrome / Edge 的策略 `WebRtcIPHandling` 设为 `disable_non_proxied_udp`，Firefox 在 `about:config` 里把 `media.peerconnection.ice.default_address_only` 设为 `true`（或 `media.peerconnection.enabled` 设为 `false` 完全关闭 WebRTC）。
 

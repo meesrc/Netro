@@ -8,6 +8,8 @@ Netro is a modern, clean, cross-platform proxy client for Windows, Linux and mac
 - **Portable**: everything is stored in the `data/` folder next to the program. Copy the folder to move the whole installation.
 - **Seven interface languages**: 简体中文, English, 日本語, 한국어, Русский, Français, Deutsch.
 
+![Netro overview page](docs/images/screenshot.png)
+
 ## Features
 
 | Feature | Description |

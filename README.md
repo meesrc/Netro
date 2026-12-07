@@ -8,6 +8,8 @@
 - **轻**：基于 [Wails v3](https://v3.wails.io)，使用系统 WebView，不捆绑 Chromium；单个可执行文件约 14 MB。
 - **便携**：所有数据保存在程序旁边的 `data/` 目录，拷走整个文件夹即可迁移。
 
+![Netro 概览页](docs/images/screenshot.png)
+
 ## 功能
 
 | 功能 | 说明 |

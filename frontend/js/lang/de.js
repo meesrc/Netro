@@ -231,7 +231,7 @@ export default {
   'settings.ipv6': 'IPv6 über den Proxy',
   'settings.ipv6Desc': 'Wenn aus, werden IPv6-Verbindungen im Tunnel abgewiesen und AAAA-Abfragen liefern ein leeres Ergebnis: Apps verwenden IPv4, und kein Datenverkehr (auch nicht WebRTC) kann den Proxy über IPv6 umgehen.',
   'settings.strict': 'Strikte Route',
-  'settings.strictDesc': 'Verhindert, dass Datenverkehr und DNS am Tunnel vorbeigehen.',
+  'settings.strictDesc': 'Verhindert, dass Datenverkehr und DNS am Tunnel vorbeigehen. Unter Windows hindert es außerdem andere Programme daran, am virtuellen Adapter vorbei ins Internet zu gelangen (das lokale Netz ist nicht betroffen); ein gleichzeitig laufendes anderes VPN kann dadurch ausfallen.',
   'settings.data': 'Routing-Daten',
   'settings.geo': 'geoip- und geosite-Daten',
   'settings.geoDesc': 'IP-Bereiche von Festlandchina (von APNIC) und die integrierten Domainlisten (von v2fly/domain-list-community). Beim Aktualisieren wird beides von den Quellen heruntergeladen; verwendete Regeln wechseln ohne Neuverbindung auf die neuen Daten.',

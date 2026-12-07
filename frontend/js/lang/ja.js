@@ -231,7 +231,7 @@ export default {
   'settings.ipv6': 'IPv6 をプロキシ',
   'settings.ipv6Desc': 'オフの場合、IPv6 の接続はトンネル内で拒否され、AAAA の問い合わせには空の結果を返します。アプリは IPv4 を使い、どの通信（WebRTC を含む）も IPv6 でプロキシを迂回できません。',
   'settings.strict': '厳格なルーティング',
-  'settings.strictDesc': '通信と DNS がトンネルの外に漏れるのを防ぎます。',
+  'settings.strictDesc': '通信と DNS がトンネルの外に漏れるのを防ぎます。Windows では、ほかのプログラムが仮想アダプターを迂回してインターネットに接続することも禁止します（ローカルネットワークは影響を受けません）。同時に動作している別の VPN が使えなくなる場合があります。',
   'settings.data': 'ルーティングデータ',
   'settings.geo': 'geoip と geosite のデータ',
   'settings.geoDesc': '中国本土の IP 範囲（APNIC 提供）と内蔵のドメインリスト（v2fly/domain-list-community 提供）です。更新すると両方をそれぞれの提供元からダウンロードします。使用中のルールは再接続なしで新しいデータに切り替わります。',

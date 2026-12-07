@@ -231,7 +231,7 @@ export default {
   'settings.ipv6': 'Proxifier l’IPv6',
   'settings.ipv6Desc': 'Si désactivé, les connexions IPv6 sont refusées dans le tunnel et les requêtes AAAA renvoient une réponse vide : les applications utilisent l’IPv4 et aucun trafic (WebRTC compris) ne peut contourner le proxy par IPv6.',
   'settings.strict': 'Routage strict',
-  'settings.strictDesc': 'Empêche le trafic et le DNS de fuir hors du tunnel.',
+  'settings.strictDesc': 'Empêche le trafic et le DNS de fuir hors du tunnel. Sous Windows, empêche aussi les autres programmes d’accéder à Internet en contournant la carte virtuelle (le réseau local n’est pas concerné), ce qui peut bloquer un autre VPN actif en même temps.',
   'settings.data': 'Données de routage',
   'settings.geo': 'Données geoip et geosite',
   'settings.geoDesc': 'Plages IP de Chine continentale (source : APNIC) et listes de domaines intégrées (source : v2fly/domain-list-community). La mise à jour télécharge les deux depuis leurs sources ; les règles en cours d’utilisation basculent sans reconnexion.',

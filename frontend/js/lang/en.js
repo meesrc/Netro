@@ -231,7 +231,7 @@ export default {
   'settings.ipv6': 'Proxy IPv6',
   'settings.ipv6Desc': 'When off, IPv6 connections are refused inside the tunnel and AAAA lookups return empty, so apps use IPv4 and no traffic (WebRTC included) can bypass the proxy over IPv6.',
   'settings.strict': 'Strict route',
-  'settings.strictDesc': 'Prevents traffic and DNS from leaking around the tunnel.',
+  'settings.strictDesc': 'Prevents traffic and DNS from leaking around the tunnel. On Windows it also stops other programs from reaching the internet around the virtual adapter (the local network is unaffected), which can break another VPN running at the same time.',
   'settings.data': 'Routing data',
   'settings.geo': 'geoip and geosite data',
   'settings.geoDesc': 'Mainland China IP ranges (from APNIC) and the built-in domain lists (from v2fly/domain-list-community). Updating downloads both from their sources; rules in use switch over without reconnecting.',

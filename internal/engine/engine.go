@@ -339,7 +339,17 @@ func (e *Engine) Start(opts Options) error {
 		}
 		e.log.Infof("system proxy set to 127.0.0.1:%d", s.MixedPort)
 	case config.ModeTun:
+		// The Xray core connects to its servers itself; the leak guard must
+		// let it, like Netro.
+		var exempt []string
+		for _, hop := range hops {
+			if hop.Type == config.ProxyXray {
+				exempt = append(exempt, xray.Binary(e.xrayDir))
+				break
+			}
+		}
 		sess.tun, err = tunnel.Start(tunnel.Options{
+			Exempt:      exempt,
 			Monitor:     sess.monitor,
 			Dialer:      sess.dialer,
 			Resolver:    resolver,

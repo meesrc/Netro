@@ -231,7 +231,7 @@ export default {
   'settings.ipv6': '代理 IPv6',
   'settings.ipv6Desc': '关闭时 IPv6 连接在隧道内被拒绝、AAAA 查询返回空结果，应用改用 IPv4，任何流量（包括 WebRTC）都无法经 IPv6 绕过代理。',
   'settings.strict': '严格路由',
-  'settings.strictDesc': '防止流量与 DNS 绕过隧道泄露。',
+  'settings.strictDesc': '防止流量与 DNS 绕过隧道泄露。Windows 上还会禁止其他程序绕开虚拟网卡直接访问公网（局域网不受影响），同时运行的其他 VPN 可能因此无法使用。',
   'settings.data': '规则数据',
   'settings.geo': 'geoip 与 geosite 数据',
   'settings.geoDesc': '中国大陆 IP 段（来自 APNIC）和内置的域名分类（来自 v2fly/domain-list-community）。更新时从这两个来源下载；正在使用的规则直接切换到新数据，不会重连。',

@@ -42,6 +42,7 @@ type Options struct {
 	MTU         int
 	IPv6        bool
 	StrictRoute bool
+	Exempt      []string
 }
 
 type Service struct{}

@@ -41,7 +41,7 @@ const (
 
 // Version is the application version shown in the UI. It is overridden at
 // build time with -ldflags "-X netro/internal/service.Version=...".
-var Version = "0.1.0"
+var Version = "0.1.7"
 
 // Status is pushed to the UI once per second and after every state change.
 type Status struct {

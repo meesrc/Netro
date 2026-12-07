@@ -113,8 +113,8 @@ jobs:
           GOOS= GOARCH= go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
           # The version resource takes plain x.y.z only.
           if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            sed -i "s/\"0\.1\.0\"/\"$VERSION\"/g" build/windows/info.json
-            sed -i "s/version=\"0\.1\.0\"/version=\"$VERSION\"/" build/windows/wails.exe.manifest
+            sed -i -E "s/\"[0-9]+\.[0-9]+\.[0-9]+\"/\"$VERSION\"/g" build/windows/info.json
+            sed -i -E "s/(name=\"app\.netro\.client\" version=)\"[0-9.]+\"/\1\"$VERSION\"/" build/windows/wails.exe.manifest
           fi
           (cd build && wails3 generate syso -arch "$GOARCH" -icon windows/icon.ico \
             -manifest windows/wails.exe.manifest -info windows/info.json \

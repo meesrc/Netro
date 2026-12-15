@@ -299,3 +299,84 @@ func TestServer(t *testing.T) {
 		t.Errorf("after a restart: %v", err)
 	}
 }
+
+// Every answer tells the browser to run only this server's scripts and not
+// to show the pages in another site's frame, whether it is let in or not.
+func TestSecurityHeaders(t *testing.T) {
+	g := &gate{}
+	assets := fstest.MapFS{"index.html": {Data: []byte("<p>the page</p>")}}
+	s, err := New(&fake{gate: g}, assets, filepath.Join(t.TempDir(), "token"), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	for _, path := range []string{"/", "/?token=" + s.token, "/wails/runtime.js"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		csp := resp.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe") {
+			t.Errorf("%s: Content-Security-Policy %q", path, csp)
+		}
+		if resp.Header.Get("X-Frame-Options") != "DENY" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: %v", path, resp.Header)
+		}
+	}
+}
+
+// A session ends when it is not used for a while, and after a longer while
+// in any case; only so many are kept.
+func TestSessionsExpire(t *testing.T) {
+	g := &gate{on: true, user: "admin", pass: "secret"}
+	s, err := New(&fake{gate: g}, fstest.MapFS{}, filepath.Join(t.TempDir(), "token"), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_000_000, 0)
+	s.now = func() time.Time { return now }
+	signIn := func() *http.Request {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.startSession(w)
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		for _, c := range w.Result().Cookies() {
+			r.AddCookie(c)
+		}
+		return r
+	}
+
+	r := signIn()
+	now = now.Add(sessionIdle - time.Minute)
+	if !s.signedIn(r) {
+		t.Fatal("a session in use ended")
+	}
+	now = now.Add(sessionIdle + time.Minute)
+	if s.signedIn(r) {
+		t.Fatal("a session left unused did not end")
+	}
+
+	r = signIn()
+	for used := time.Duration(0); used < sessionMax; used += sessionIdle / 2 {
+		now = now.Add(sessionIdle / 2)
+		s.signedIn(r)
+	}
+	now = now.Add(time.Minute)
+	if s.signedIn(r) {
+		t.Error("a session in use did not end after the longest time")
+	}
+
+	first := signIn()
+	for range maxSessions + 10 {
+		now = now.Add(time.Second)
+		signIn()
+	}
+	if len(s.sessions) > maxSessions {
+		t.Errorf("%d sessions kept", len(s.sessions))
+	}
+	if s.signedIn(first) {
+		t.Error("the oldest session was kept rather than a newer one")
+	}
+}

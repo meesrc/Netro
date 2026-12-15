@@ -17,6 +17,9 @@ type Direct struct {
 // DialContext opens a TCP stream to address.
 func (d *Direct) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: handshakeTimeout, KeepAlive: 30 * time.Second, Control: d.Control}
+	if forOtherMachine(ctx) {
+		dialer.Control = refuseOwn(d.Control)
+	}
 	return dialer.DialContext(ctx, network, address)
 }
 

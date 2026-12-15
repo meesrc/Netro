@@ -203,7 +203,7 @@ func TestSource(t *testing.T) {
 			t.Errorf("Source(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"xray", "ftp://github.com/XTLS/Xray-core", "https://github.com/XTLS/Xray-core/releases/edit/v1"} {
+	for _, bad := range []string{"xray", "ftp://github.com/XTLS/Xray-core", "http://github.com/XTLS/Xray-core", "http://example.com/files/Xray-custom.zip", "https://github.com/XTLS/Xray-core/releases/edit/v1"} {
 		if _, err := Source(bad); err == nil {
 			t.Errorf("Source(%q) was accepted", bad)
 		}
@@ -381,5 +381,48 @@ func TestLinksFromFile(t *testing.T) {
 			continue
 		}
 		t.Logf("ok  %s:%d  %.60s", o.Host, o.Port, link)
+	}
+}
+
+// Of a whole configuration (it may come from a subscription) only what
+// reaches the servers is run: no ports of its own, no way into this
+// machine's network, no files written.
+func TestConfigKeepsOnlyWhatIsSafe(t *testing.T) {
+	full := `{
+		"log": {"loglevel": "debug", "access": "/tmp/netro-access.log", "error": "/tmp/netro-error.log"},
+		"api": {"tag": "api", "listen": "0.0.0.0:10085", "services": ["HandlerService"]},
+		"metrics": {"tag": "metrics", "listen": "0.0.0.0:11111"},
+		"reverse": {"bridges": [{"tag": "bridge", "domain": "r.example.com"}]},
+		"stats": {},
+		"somethingNew": {"listen": "0.0.0.0:1"},
+		"routing": {"rules": [{"type": "field", "outboundTag": "direct", "ip": ["geoip:private"]}]},
+		"dns": {"servers": ["1.1.1.1"]},
+		"outbounds": [{"protocol": "vless", "settings": {"address": "a.example.com", "port": 443, "id": "x"}}, {"tag": "direct", "protocol": "freedom"}]
+	}`
+	o, err := Parse(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := o.Config(4321)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"api", "metrics", "reverse", "stats", "somethingNew"} {
+		if _, ok := doc[gone]; ok {
+			t.Errorf("%q was kept: %s", gone, raw)
+		}
+	}
+	for _, kept := range []string{"routing", "dns", "outbounds", "inbounds"} {
+		if _, ok := doc[kept]; !ok {
+			t.Errorf("%q was left out: %s", kept, raw)
+		}
+	}
+	log, _ := doc["log"].(map[string]any)
+	if log["loglevel"] != "debug" || log["access"] != "none" || log["error"] != nil {
+		t.Errorf("log: %v", log)
 	}
 }

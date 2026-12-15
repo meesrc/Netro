@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,6 +106,19 @@ func (s *Service) fetch(ctx context.Context, url string) ([]byte, error) {
 	return s.fetchLimit(ctx, url, fetchMaxBytes)
 }
 
+// noDowngrade follows redirects as http.Client does, but not from https to
+// plain http: what was asked for over a secure connection is not then taken
+// over one that anybody on the way can change (the Xray core is run).
+func noDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if req.URL.Scheme != "https" && slices.ContainsFunc(via, func(r *http.Request) bool { return r.URL.Scheme == "https" }) {
+		return fmt.Errorf("refused a redirect from https to %s", req.URL.Redacted())
+	}
+	return nil
+}
+
 // fetchLimit is fetch for downloads with another size limit.
 func (s *Service) fetchLimit(ctx context.Context, url string, limit int) ([]byte, error) {
 	type dialFunc = func(ctx context.Context, network, address string) (net.Conn, error)
@@ -121,7 +135,7 @@ func (s *Service) fetchLimit(ctx context.Context, url string, limit int) ([]byte
 			return nil, err
 		}
 		req.Header.Set("User-Agent", "Netro/"+Version)
-		resp, err := (&http.Client{Transport: transport}).Do(req)
+		resp, err := (&http.Client{Transport: transport, CheckRedirect: noDowngrade}).Do(req)
 		if err != nil {
 			return nil, err
 		}

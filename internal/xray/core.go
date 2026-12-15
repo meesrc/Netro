@@ -80,9 +80,12 @@ func Source(custom string) (string, error) {
 	if custom == "" {
 		custom = DefaultSource
 	}
+	// Only over HTTPS: what is downloaded is run, and the checksum that
+	// verifies it comes from the same place, so over plain HTTP whoever is
+	// on the way could replace both.
 	u, err := url.Parse(custom)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return "", errors.New("the Xray core address must be a web address (https://...)")
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return "", errors.New("the Xray core address must be an https:// address")
 	}
 	path := strings.TrimRight(u.Path, "/")
 	if strings.HasSuffix(strings.ToLower(path), ".zip") {

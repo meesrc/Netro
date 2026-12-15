@@ -132,12 +132,30 @@ func (s *Service) Login(username, password string) error {
 	return nil
 }
 
+var errLoginCurrent = errors.New("the current password is wrong")
+
 // SetLogin switches the login on or off and sets what to sign in with. An
-// empty password keeps the one there is.
-func (s *Service) SetLogin(enabled bool, username, password string) error {
+// empty password keeps the one there is. While there is a login, current is
+// its password: being signed in is not enough to change it, so that a
+// session left open (or a stolen one) cannot lock its owner out.
+func (s *Service) SetLogin(enabled bool, username, password, current string) error {
 	username = strings.TrimSpace(username)
 	s.mu.Lock()
+	was := s.cfg.Login
+	s.mu.Unlock()
+	if was.Enabled {
+		if err := s.checkLogin(was.Username, current); err != nil {
+			if errors.Is(err, errLogin) {
+				return errLoginCurrent
+			}
+			return err
+		}
+	}
+	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.cfg.Login != was {
+		return errors.New("the login was changed meanwhile: try again")
+	}
 	login := s.cfg.Login
 	if !enabled && s.cfg.Settings.AllowWAN {
 		return errors.New("the proxy accepts connections from the internet, which needs the login: switch that off first")

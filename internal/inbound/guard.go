@@ -25,6 +25,9 @@ type Guard struct {
 	// Everyone asks this machine for the username and password too: the
 	// rule of a port that is there for the internet.
 	Everyone bool
+
+	// limit slows down guessing the password (see limit.go).
+	limit limiter
 }
 
 type access int
@@ -58,18 +61,32 @@ func (g *Guard) access(remote net.Addr) access {
 	case g.LAN && local(a) && !cgnat.Contains(a):
 		return open
 	case g.WAN && g.Check != nil:
+		if g.limit.blocked(a) {
+			return refused
+		}
 		return authenticated
 	}
 	return refused
 }
 
+// check asks Check, and keeps the record that slows down guessing: a
+// wrong answer is given late, and counts against from.
+func (g *Guard) check(from netip.Addr, username, password string) bool {
+	if g.Check(username, password) {
+		g.limit.succeeded(from)
+		return true
+	}
+	g.limit.failed(from)
+	return false
+}
+
 // socksAuth is the username/password sub-negotiation of RFC 1929.
-func (g *Guard) socksAuth(c net.Conn) bool {
+func (g *Guard) socksAuth(c net.Conn, from netip.Addr) bool {
 	username, password, ok := readSocksAuth(c)
 	if !ok {
 		return false
 	}
-	if !g.Check(username, password) {
+	if !g.check(from, username, password) {
 		_, _ = c.Write([]byte{0x01, 0x01})
 		return false
 	}
@@ -77,18 +94,20 @@ func (g *Guard) socksAuth(c net.Conn) bool {
 	return err == nil
 }
 
-// httpAuth checks the Proxy-Authorization of a request.
-func (g *Guard) httpAuth(req *http.Request) bool {
+// httpAuth checks the Proxy-Authorization of a request. A request without
+// one is not a wrong guess: clients send one only once they are asked.
+func (g *Guard) httpAuth(req *http.Request, from netip.Addr) bool {
 	scheme, encoded, ok := strings.Cut(req.Header.Get("Proxy-Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Basic") {
+	if !ok {
 		return false
 	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
-	if err != nil {
-		return false
+	username, password := "", ""
+	if strings.EqualFold(scheme, "Basic") {
+		if raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded)); err == nil {
+			username, password, _ = strings.Cut(string(raw), ":")
+		}
 	}
-	username, password, ok := strings.Cut(string(raw), ":")
-	return ok && g.Check(username, password)
+	return g.check(from, username, password)
 }
 
 func httpAuthRequired(w io.Writer) {

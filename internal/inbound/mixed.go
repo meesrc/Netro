@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"netro/internal/outbound"
 	"netro/internal/process"
 	"netro/internal/relay"
 )
@@ -138,11 +139,24 @@ func (s *Server) serve(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(handshakeTimeout))
 	meter := &metered{r: conn, left: -1}
 	br := bufio.NewReader(meter)
+	client := &peekedConn{Conn: conn, r: br, meter: meter}
+	if level == authenticated {
+		// Until it has said who it is, it holds one of the places of those
+		// that are still to (see limit.go).
+		release, ok := s.guard.limit.begin()
+		if !ok {
+			return
+		}
+		defer release()
+		client.authDone = release
+		if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+			client.from = tcp.AddrPort().Addr()
+		}
+	}
 	first, err := br.Peek(1)
 	if err != nil {
 		return
 	}
-	client := &peekedConn{Conn: conn, r: br, meter: meter}
 	switch first[0] {
 	case 0x05:
 		s.serveSOCKS5(client, level == authenticated)
@@ -162,9 +176,13 @@ func (s *Server) outboundDial(client net.Conn, address string) (net.Conn, error)
 	if tcp, ok := client.RemoteAddr().(*net.TCPAddr); ok {
 		// What listens on this machine for this machine only (the cores
 		// behind the proxy, the web interface, a database) is not for the
-		// other machines the proxy serves.
-		if !tcp.IP.IsLoopback() && ownAddress(address) {
-			return nil, errors.New("the proxy does not connect other machines to this one")
+		// other machines the proxy serves. A name is checked once resolved,
+		// by the direct dialer, since it may point at this machine too.
+		if !tcp.IP.IsLoopback() {
+			if ownAddress(address) {
+				return nil, outbound.ErrOwnAddress
+			}
+			ctx = outbound.ForOtherMachine(ctx)
 		}
 		ctx = process.WithSource(ctx, "tcp", tcp.AddrPort())
 	}
@@ -180,7 +198,7 @@ func (s *Server) outboundDial(client net.Conn, address string) (net.Conn, error)
 }
 
 // ownAddress reports whether address ("host:port") names this machine
-// itself: a loopback or unspecified address, or localhost.
+// itself: localhost, or a loopback, unspecified or own interface address.
 func ownAddress(address string) bool {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
@@ -191,7 +209,7 @@ func ownAddress(address string) bool {
 		return true
 	}
 	ip, err := netip.ParseAddr(host)
-	return err == nil && (ip.Unmap().IsLoopback() || ip.IsUnspecified())
+	return err == nil && outbound.IsOwnAddr(ip)
 }
 
 // upstream is an outgoing connection the server closes when it shuts down.
@@ -229,9 +247,10 @@ func (s *Server) serveSOCKS5(c *peekedConn, mustAuth bool) {
 			_, _ = c.Write([]byte{0x05, 0xff})
 			return
 		}
-		if _, err := c.Write([]byte{0x05, 0x02}); err != nil || !s.guard.socksAuth(c) {
+		if _, err := c.Write([]byte{0x05, 0x02}); err != nil || !s.guard.socksAuth(c, c.from) {
 			return
 		}
+		c.authDone()
 	} else if slices.Contains(methods, 0x00) {
 		if _, err := c.Write([]byte{0x05, 0x00}); err != nil {
 			return
@@ -327,9 +346,10 @@ var hopHeaders = []string{"Proxy-Connection", "Proxy-Authorization", "Proxy-Auth
 
 func (s *Server) serveHTTP(c *peekedConn, mustAuth bool) {
 	var (
-		up     net.Conn
-		upBuf  *bufio.Reader
-		upHost string
+		up      net.Conn
+		upBuf   *bufio.Reader
+		upMeter *metered
+		upHost  string
 	)
 	defer func() {
 		if up != nil {
@@ -348,11 +368,12 @@ func (s *Server) serveHTTP(c *peekedConn, mustAuth bool) {
 		}
 		// Asked once for each connection: what follows on it is the same client.
 		if mustAuth {
-			if !s.guard.httpAuth(req) {
+			if !s.guard.httpAuth(req, c.from) {
 				httpAuthRequired(c)
 				return
 			}
 			mustAuth = false
+			c.authDone()
 		}
 		_ = c.SetReadDeadline(time.Time{})
 
@@ -423,13 +444,21 @@ func (s *Server) serveHTTP(c *peekedConn, mustAuth bool) {
 					httpError(c, http.StatusBadGateway, err.Error())
 					return
 				}
-				upBuf, upHost = bufio.NewReader(up), target
+				upMeter = &metered{r: up, left: -1, tooLong: errResponseHead}
+				upBuf, upHost = bufio.NewReader(upMeter), target
 			}
 			// Request.Write emits the origin-form request line the server expects.
 			err = req.Write(up)
 			forwarded := false
 			if err == nil {
+				// The head of the answer has an end too, and comes in time:
+				// an origin that sends one without is not buffered until
+				// memory runs out.
+				upMeter.left = maxResponseHead
+				_ = up.SetReadDeadline(time.Now().Add(responseHeadTimeout))
 				resp, forwarded, err = readResponse(upBuf, req, c)
+				upMeter.left = -1
+				_ = up.SetReadDeadline(time.Time{})
 			}
 			if err == nil {
 				break
@@ -515,11 +544,26 @@ func withDefaultPort(hostport, port string) string {
 // maxRequestHead is how long the head of an HTTP request may be.
 const maxRequestHead = 64 << 10
 
-// metered reads from the client and, while left is not negative, stops
-// after that many bytes.
+// maxResponseHead is how much may be read from the origin before the head of
+// its answer is complete (interim answers included), and responseHeadTimeout
+// how long it may take. The limit counts what the buffer reads ahead of the
+// head too, so it leaves room for that.
+const (
+	maxResponseHead     = 128 << 10
+	responseHeadTimeout = 5 * time.Minute
+)
+
+var (
+	errRequestHead  = errors.New("the request head is too long")
+	errResponseHead = errors.New("the response head of the origin server is too long")
+)
+
+// metered reads from one side and, while left is not negative, stops after
+// that many bytes with tooLong (errRequestHead when nil).
 type metered struct {
-	r    io.Reader
-	left int
+	r       io.Reader
+	left    int
+	tooLong error
 }
 
 func (m *metered) Read(p []byte) (int, error) {
@@ -527,7 +571,10 @@ func (m *metered) Read(p []byte) (int, error) {
 		return m.r.Read(p)
 	}
 	if m.left == 0 {
-		return 0, errors.New("the request head is too long")
+		if m.tooLong != nil {
+			return 0, m.tooLong
+		}
+		return 0, errRequestHead
 	}
 	if len(p) > m.left {
 		p = p[:m.left]
@@ -543,6 +590,10 @@ type peekedConn struct {
 	net.Conn
 	r     *bufio.Reader
 	meter *metered // nil for the outgoing side
+	// For a client that is to give a username and password: where it comes
+	// from, and what to call once it has.
+	from     netip.Addr
+	authDone func()
 }
 
 func (c *peekedConn) Read(p []byte) (int, error) { return c.r.Read(p) }

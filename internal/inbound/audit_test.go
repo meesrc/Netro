@@ -2,12 +2,16 @@ package inbound
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"netro/internal/outbound"
 )
 
 func TestOwnAddress(t *testing.T) {
@@ -157,4 +161,115 @@ func TestSOCKS5Methods(t *testing.T) {
 	if got := read(c, 10); got[1] == 0 {
 		t.Error("a host name with a line break was connected to")
 	}
+}
+
+// An origin whose answer has a head without an end is not buffered for ever:
+// the client gets an error, and the proxy lets go of it.
+func TestResponseHeadIsBounded(t *testing.T) {
+	var sent atomic.Int64
+	site := origin(t, func(c net.Conn, r *bufio.Reader) {
+		if _, err := http.ReadRequest(r); err != nil {
+			return
+		}
+		io.WriteString(c, "HTTP/1.1 200 OK\r\nX-Long: ")
+		chunk := strings.Repeat("a", 8<<10)
+		for sent.Load() < 256<<20 {
+			if _, err := io.WriteString(c, chunk); err != nil {
+				return // the proxy hung up, as it should
+			}
+			sent.Add(int64(len(chunk)))
+		}
+	})
+	s := proxy(t)
+	c, err := net.Dial("tcp", s.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	io.WriteString(c, "GET http://"+site+"/ HTTP/1.1\r\nHost: "+site+"\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatalf("no answer: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("answer: %d", resp.StatusCode)
+	}
+	// What the sockets hold besides what was read is a few megabytes at most.
+	if n := sent.Load(); n > 16<<20 {
+		t.Errorf("%d MB of response head were read", n>>20)
+	}
+}
+
+// fromAddr is a connection that seems to come from another machine.
+type fromAddr struct {
+	net.Conn
+	from net.Addr
+}
+
+func (c fromAddr) RemoteAddr() net.Addr { return c.from }
+
+// Another machine cannot reach this one through the proxy, neither by an
+// address nor by a name that resolves to it.
+func TestOtherMachinesCannotReachThisOne(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	s, err := Listen("127.0.0.1:0", (&outbound.Direct{}).DialContext, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	lan := fromAddr{a, &net.TCPAddr{IP: net.ParseIP("192.168.1.50"), Port: 40000}}
+	local := fromAddr{a, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 40000}}
+
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		target := net.JoinHostPort(host, port)
+		if up, err := s.outboundDial(lan, target); err == nil {
+			up.Close()
+			t.Errorf("%s: another machine was connected to this one", target)
+		} else if !errors.Is(err, outbound.ErrOwnAddress) {
+			t.Errorf("%s: %v", target, err)
+		}
+		up, err := s.outboundDial(local, target)
+		if err != nil {
+			t.Errorf("%s from this machine: %v", target, err)
+			continue
+		}
+		up.Close()
+	}
+}
+
+// This machine's own interface addresses count as itself.
+func TestOwnInterfaceAddress(t *testing.T) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() {
+			address := net.JoinHostPort(n.IP.String(), "80")
+			if !ownAddress(address) {
+				t.Errorf("%s is not recognised as this machine", address)
+			}
+			return
+		}
+	}
+	t.Skip("no address but loopback")
 }

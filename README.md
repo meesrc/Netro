@@ -111,7 +111,7 @@ go run ./cmd/devproxy -listen 127.0.0.1:18080
 
 - 分享链接：`vless://`、`vmess://`、`trojan://`、`ss://`、`hysteria2://`（`hy2://`）、`wireguard://`（`wg://`）。传输方式支持 TCP、WebSocket、gRPC、HTTPUpgrade、XHTTP、mKCP；安全层支持 TLS 和 REALITY；
 - 官方内核本身没有的东西用不了，遇到时会说明原因：HTTP/2（`h2`）和 QUIC 传输（内核已移除，由 XHTTP 取代）、TUIC、带插件的 `ss://`、mKCP 的 seed 与伪装头（内核已改到 `finalmask`，需写成 JSON）、Hysteria 2 的端口跳跃链接。「跳过证书验证」（`allowInsecure` / `insecure=1`）也已被新版内核取消：请改填证书的 SHA-256 指纹（表单里的「证书 SHA-256 指纹」，链接参数 `pcs` / `pinSHA256`）；
-- Xray JSON：单个出站（outbound）对象，或带 `"outbounds"` 的完整配置。完整配置里的 `inbounds` 会被忽略：入口始终是 Netro 自己。
+- Xray JSON：单个出站（outbound）对象，或带 `"outbounds"` 的完整配置。完整配置里只使用 `outbounds`、`routing`、`dns`、`fakedns`、`policy`、`observatory`、`burstObservatory`、`transport` 和 `log` 的日志级别；`inbounds`（入口始终是 Netro 自己）、`api`、`metrics`、`reverse`、`stats` 和日志文件路径会被忽略，因为这些配置可能来自订阅，不能让它在本机开端口或写文件。
 
 **跳过证书验证**：Xray 服务器用 TLS 时，表单里可以勾选「跳过证书验证」（链接里的 `allowInsecure=1` 会自动勾上），用于自签证书的服务器。现在的 Xray 内核已经不接受“不验证”这个选项，所以由 Netro 代办：每次连接前先向服务器要来它当时的证书，把证书的 SHA-256 交给内核，内核只认这一张。安全性和“不验证”一样——连接的那一刻，中间人可以冒充服务器。Hysteria 2 不支持这个选项（请填证书指纹）。
 

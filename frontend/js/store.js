@@ -327,9 +327,9 @@ export const relaunchElevated = () => attempt(api.relaunchElevated)
  * Switches the login of the interface on or off (Settings → Security). An
  * empty password keeps the one there is. Resolves to success.
  */
-export async function saveLogin(enabled, username, password) {
+export async function saveLogin(enabled, username, password, current = '') {
   try {
-    await api.setLogin(enabled, username, password)
+    await api.setLogin(enabled, username, password, current)
     await refresh()
     toast(t(enabled ? 'settings.loginSaved' : 'settings.loginOff'))
     return true

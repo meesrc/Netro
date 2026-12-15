@@ -40,7 +40,7 @@ export const reportLanguage = (lang) => call('ReportLanguage', lang)
 export const exit = () => call('Exit')
 export const loginState = () => call('LoginState')
 export const login = (username, password) => call('Login', username, password)
-export const setLogin = (enabled, username, password) => call('SetLogin', enabled, username, password)
+export const setLogin = (enabled, username, password, current) => call('SetLogin', enabled, username, password, current)
 
 /** Subscribes to a backend event; the handler receives the event payload. */
 export const on = (name, handler) => Events.On(name, (event) => handler(event.data))

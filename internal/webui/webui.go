@@ -28,12 +28,41 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
 	cookieName    = "netro_token"
 	sessionCookie = "netro_session"
 )
+
+// A session ends when it has not been used for sessionIdle, and in any case
+// sessionMax after signing in; of the sessions only the latest maxSessions
+// are kept.
+const (
+	sessionIdle = 24 * time.Hour
+	sessionMax  = 30 * 24 * time.Hour
+	maxSessions = 64
+)
+
+// securityHeaders go with every answer. The pages are files of this server
+// only, with no inline script or style attribute, so they are told to run
+// nothing else: a string that slipped into the markup unescaped could not
+// run as script and reach the backend. Nor may another site show them in a
+// frame, to make the user click what it hides.
+var securityHeaders = map[string]string{
+	"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+	"X-Frame-Options":        "DENY",
+	"X-Content-Type-Options": "nosniff",
+	"Referrer-Policy":        "no-referrer",
+}
+
+// session is a browser signed in with the login.
+type session struct {
+	stamp      string // the login stamp it was made under
+	made, used time.Time
+}
 
 // Gate is the login of the interface, which the service keeps.
 type Gate interface {
@@ -55,7 +84,8 @@ type Server struct {
 
 	mu       sync.Mutex
 	clients  map[chan []byte]struct{}
-	sessions map[string]string // session id -> the login stamp it was made under
+	sessions map[string]*session // by id
+	now      func() time.Time    // time.Now, or a test's clock
 }
 
 // New returns a server for the methods of target (the service) and the
@@ -72,7 +102,8 @@ func New(target any, assets fs.FS, tokenFile string, gate Gate) (*Server, error)
 		token:    token,
 		gate:     gate,
 		clients:  map[chan []byte]struct{}{},
-		sessions: map[string]string{},
+		sessions: map[string]*session{},
+		now:      time.Now,
 	}, nil
 }
 
@@ -103,17 +134,30 @@ func (s *Server) URL(hostPort string) string {
 }
 
 // signedIn reports whether the request comes with a session of the login
-// as it is now.
+// as it is now, which has not expired.
 func (s *Server) signedIn(r *http.Request) bool {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return false
 	}
 	stamp := s.gate.LoginStamp()
+	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	made, ok := s.sessions[c.Value]
-	return ok && made == stamp
+	one, ok := s.sessions[c.Value]
+	if !ok {
+		return false
+	}
+	if one.stamp != stamp || s.expired(one, now) {
+		delete(s.sessions, c.Value)
+		return false
+	}
+	one.used = now
+	return true
+}
+
+func (s *Server) expired(one *session, now time.Time) bool {
+	return now.Sub(one.used) > sessionIdle || now.Sub(one.made) > sessionMax
 }
 
 // startSession signs the browser in, and forgets the sessions of a login
@@ -123,14 +167,20 @@ func (s *Server) startSession(w http.ResponseWriter) {
 	if _, err := rand.Read(raw); err != nil {
 		return
 	}
-	id, stamp := hex.EncodeToString(raw), s.gate.LoginStamp()
+	id, stamp, now := hex.EncodeToString(raw), s.gate.LoginStamp(), s.now()
 	s.mu.Lock()
-	for old, made := range s.sessions {
-		if made != stamp {
+	var oldest string
+	for old, one := range s.sessions {
+		if one.stamp != stamp || s.expired(one, now) {
 			delete(s.sessions, old)
+		} else if oldest == "" || one.used.Before(s.sessions[oldest].used) {
+			oldest = old
 		}
 	}
-	s.sessions[id] = stamp
+	if len(s.sessions) >= maxSessions {
+		delete(s.sessions, oldest)
+	}
+	s.sessions[id] = &session{stamp: stamp, made: now, used: now}
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 }
@@ -189,6 +239,9 @@ func (s *Server) allowed(r *http.Request) bool {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The address with the token: remember it and go on without it, so that
 	// it does not stay in the address bar and in the history.
+	for name, value := range securityHeaders {
+		w.Header().Set(name, value)
+	}
 	required := s.gate.LoginRequired()
 	if !s.knownHost(r) {
 		http.Error(w, "This is not an address of Netro. Open it by the address Netro printed, or start it with -host and the name it is reached by.", http.StatusForbidden)

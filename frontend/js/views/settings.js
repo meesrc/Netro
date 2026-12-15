@@ -27,6 +27,7 @@ export function mount(root) {
         <h2 class="label">${esc(t('settings.security'))}</h2>
         ${row(t('settings.login'), t('settings.loginDesc'), toggle('login', t('settings.login')))}
         <form data-ref="loginForm" hidden>
+          ${row(t('settings.loginCurrent'), t('settings.loginCurrentDesc'), `<input class="input w-medium" data-ref="loginCurrent" type="password" autocomplete="current-password" aria-label="${esc(t('settings.loginCurrent'))}" />`)}
           ${row(t('settings.loginUser'), '', `<input class="input w-medium" data-ref="loginUser" autocomplete="username" spellcheck="false" aria-label="${esc(t('settings.loginUser'))}" />`)}
           ${row(t('settings.loginPass'), '', `<input class="input w-medium" data-ref="loginPass" type="password" autocomplete="new-password" aria-label="${esc(t('settings.loginPass'))}" />`)}
           <div class="set-row"><span></span><button class="btn primary" type="submit" data-ref="loginSave">${esc(t('settings.loginSave'))}</button></div>
@@ -158,13 +159,22 @@ export function mount(root) {
   })
 
   // The login. Switching it on only opens the form: it takes effect when a
-  // username and a password are saved. Switching it off is immediate.
+  // username and a password are saved. Switching it off is immediate. While
+  // there is one, changing it or switching it off takes its password.
   let loginOpen = state.login.enabled
   r.loginUser.value = state.login.username ?? ''
+  const needCurrent = () => {
+    if (r.loginCurrent.value) return false
+    toast(t('settings.loginCurrentNeed'), 'error')
+    r.loginCurrent.focus()
+    return true
+  }
   r.login.addEventListener('click', async () => {
     if (state.login.enabled) {
       if (state.settings.allowWan) return toast(t('settings.loginUsedByWan'), 'error')
-      if (await saveLogin(false, '', '')) loginOpen = false
+      if (needCurrent()) return
+      if (await saveLogin(false, '', '', r.loginCurrent.value)) loginOpen = false
+      r.loginCurrent.value = ''
     } else {
       loginOpen = !loginOpen
     }
@@ -179,8 +189,10 @@ export function mount(root) {
       toast(t('settings.loginNeed'), 'error')
       return (username ? r.loginPass : r.loginUser).focus()
     }
+    if (state.login.enabled && needCurrent()) return
     r.loginSave.disabled = true
-    if (await saveLogin(true, username, password)) r.loginPass.value = ''
+    if (await saveLogin(true, username, password, r.loginCurrent.value)) r.loginPass.value = ''
+    r.loginCurrent.value = ''
     r.loginSave.disabled = false
     sync()
   })
@@ -242,6 +254,7 @@ export function mount(root) {
     setValue(r.bypass, s.bypass.join('\n'))
     r.login.setAttribute('aria-checked', String(state.login.enabled || loginOpen))
     r.loginForm.hidden = !(state.login.enabled || loginOpen)
+    r.loginCurrent.closest('.set-row').hidden = !state.login.enabled
     r.loginPass.placeholder = state.login.hasPassword ? t('settings.loginKeep') : ''
     r.allowLan.setAttribute('aria-checked', String(s.allowLan))
     r.allowWan.setAttribute('aria-checked', String(!!s.allowWan))

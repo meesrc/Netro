@@ -165,3 +165,18 @@ func TestServerSubscription(t *testing.T) {
 		t.Errorf("stored: %v %+v", err, stored)
 	}
 }
+
+// A download asked for over https is not continued over plain http.
+func TestFetchRefusesDowngrade(t *testing.T) {
+	secure, _ := http.NewRequest(http.MethodGet, "https://example.com/list", nil)
+	plain, _ := http.NewRequest(http.MethodGet, "http://example.com/list", nil)
+	if err := noDowngrade(plain, []*http.Request{secure}); err == nil {
+		t.Error("a redirect from https to http was followed")
+	}
+	if err := noDowngrade(secure, []*http.Request{plain}); err != nil {
+		t.Errorf("a redirect from http to https: %v", err)
+	}
+	if err := noDowngrade(plain, []*http.Request{plain}); err != nil {
+		t.Errorf("a redirect from http to http: %v", err)
+	}
+}

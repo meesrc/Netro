@@ -17,13 +17,13 @@ func TestLogin(t *testing.T) {
 	if st := s.LoginState(); st.Required || !st.Unlocked {
 		t.Fatalf("a new installation asks for a login: %+v", st)
 	}
-	if err := s.SetLogin(true, "", "secret"); err == nil {
+	if err := s.SetLogin(true, "", "secret", ""); err == nil {
 		t.Error("no username was accepted")
 	}
-	if err := s.SetLogin(true, "admin", ""); err == nil {
+	if err := s.SetLogin(true, "admin", "", ""); err == nil {
 		t.Error("no password was accepted")
 	}
-	if err := s.SetLogin(true, " admin ", "secret"); err != nil {
+	if err := s.SetLogin(true, " admin ", "secret", ""); err != nil {
 		t.Fatal(err)
 	}
 	stamp := s.loginStamp()
@@ -59,8 +59,19 @@ func TestLogin(t *testing.T) {
 		t.Error("still locked")
 	}
 
+	// Changing it takes the current password, not only being signed in.
+	if err := s.SetLogin(true, "root", "", "wrong"); err == nil {
+		t.Error("changed with a wrong current password")
+	}
+	if err := s.SetLogin(false, "", "", ""); err == nil || !s.loginRequired() {
+		t.Error("switched off without the current password")
+	}
+	if s.loginStamp() != stamp {
+		t.Error("a refused change changed the login")
+	}
+
 	// An empty password keeps the one there is; a new one changes the stamp.
-	if err := s.SetLogin(true, "root", ""); err != nil {
+	if err := s.SetLogin(true, "root", "", "secret"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.checkLogin("root", "secret"); err != nil {
@@ -102,14 +113,14 @@ func TestLogin(t *testing.T) {
 	if again := s.GetConfig().Settings; len(again.ProxyPass) != 16 {
 		t.Errorf("an emptied password: %q", again.ProxyPass)
 	}
-	if err := s.SetLogin(false, "", ""); err == nil {
+	if err := s.SetLogin(false, "", "", "secret"); err == nil {
 		t.Error("the login went while the proxy was open to the internet")
 	}
 	open.AllowWAN = false
 	if err := s.UpdateSettings(open); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetLogin(false, "", ""); err != nil {
+	if err := s.SetLogin(false, "", "", "secret"); err != nil {
 		t.Fatal(err)
 	}
 	open.AllowWAN = true

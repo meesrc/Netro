@@ -127,12 +127,27 @@ func (o *Outline) label(protocol, network string) string {
 	return protocol
 }
 
-// Config returns the configuration to run: the user's, with a SOCKS5 port
-// on this machine as its only way in.
+// keptSections are the parts of a whole Xray configuration that are run:
+// how to reach the servers and what goes where. The rest is left out, since
+// the JSON may come from a subscription, that is from someone else, and a
+// core runs on this machine with what it says: "api" and "metrics" open
+// ports of their own, "reverse" lets the far end into this machine's
+// network, and inbounds are the app's (see Config). Whatever Xray adds in
+// the future is left out too until it is known to be harmless.
+var keptSections = []string{"outbounds", "routing", "dns", "fakedns", "policy", "observatory", "burstObservatory", "transport"}
+
+// keptLog are the settings of "log" that are kept: not "access" and
+// "error", which name files the core would write to.
+var keptLog = []string{"loglevel", "dnsLog", "maskAddress"}
+
+// Config returns the configuration to run: the user's (what keptSections
+// allows of it), with a SOCKS5 port on this machine as its only way in.
 func (o *Outline) Config(port int) ([]byte, error) {
-	doc := make(map[string]any, len(o.config)+2)
-	for k, v := range o.config {
-		doc[k] = v
+	doc := make(map[string]any, len(keptSections)+2)
+	for _, k := range keptSections {
+		if v, ok := o.config[k]; ok {
+			doc[k] = v
+		}
 	}
 	doc["inbounds"] = []any{map[string]any{
 		"tag":      "netro",
@@ -141,10 +156,17 @@ func (o *Outline) Config(port int) ([]byte, error) {
 		"protocol": "socks",
 		"settings": map[string]any{"auth": "noauth", "udp": true, "ip": "127.0.0.1"},
 	}}
-	if doc["log"] == nil {
-		// Not a line per connection: the app keeps its own log.
-		doc["log"] = map[string]any{"loglevel": "warning", "access": "none"}
+	// Not a line per connection: the app keeps its own log. What the core
+	// says goes to its output, which the app reads.
+	log := map[string]any{"loglevel": "warning", "access": "none"}
+	if theirs, ok := o.config["log"].(map[string]any); ok {
+		for _, k := range keptLog {
+			if v, ok := theirs[k]; ok {
+				log[k] = v
+			}
+		}
 	}
+	doc["log"] = log
 	return json.Marshal(doc)
 }
 

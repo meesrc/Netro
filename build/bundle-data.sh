@@ -48,7 +48,12 @@ for asset in "$@"; do
     exit 1
   fi
   mkdir "$work/$asset"
-  unzip -q -j "$work/$asset.zip" "$binary" -d "$work/$asset"
+  # The Windows runners no longer have unzip, but they do have 7z.
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -j "$work/$asset.zip" "$binary" -d "$work/$asset"
+  else
+    7z e -y -bso0 -bsp0 -o"$work/$asset" "$work/$asset.zip" "$binary"
+  fi
   parts+=("$work/$asset/$binary")
   if [ -z "$first_url" ]; then first_sum=$got first_url=$url; fi
 done

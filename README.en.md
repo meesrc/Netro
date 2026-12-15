@@ -57,6 +57,17 @@ The detailed guide (rule syntax, Xray servers, the data folder) is in the [Chine
 
 ## Changelog
 
+### v0.1.8
+
+Security fixes:
+
+- Other devices on the LAN or internet can no longer reach this machine's own services (127.0.0.1 and its adapter addresses) through the proxy.
+- The size of an origin's response head and the wait for it are bounded, so a malicious server cannot exhaust memory.
+- A full Xray config from a subscription or paste keeps only sections such as outbounds, routing and dns; api, metrics, reverse and log file paths are ignored.
+- Proxy authentication from the internet is rate limited: a wrong password is answered after 1 second, and a source that keeps failing is blocked for a while.
+- The Xray core download address must be https, and no download follows a redirect from https to http.
+- Web mode sends a CSP and other security headers; sessions expire after 24 hours unused or 30 days; changing or turning off the login needs the current password.
+
 ### v0.1.6
 
 - macOS: in TUN mode with strict routing on, pf rules stop programs not running as root from reaching public addresses around the virtual adapter, so WebRTC cannot reveal the real IP through the physical adapter. The rules are removed on disconnect, and at the next start after a crash (noted in `data/tunguard.active`).

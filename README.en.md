@@ -57,6 +57,10 @@ The detailed guide (rule syntax, Xray servers, the data folder) is in the [Chine
 
 ## Changelog
 
+### v0.1.9
+
+- Windows: after the window was closed, double-clicking (or quickly clicking twice) the tray icon could hang the app until it was ended in Task Manager. Fixed.
+
 ### v0.1.8
 
 Security fixes:

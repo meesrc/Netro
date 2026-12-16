@@ -1,12 +1,12 @@
 {
 	"fixed": {
-		"file_version": "0.1.8",
-		"product_version": "0.1.8"
+		"file_version": "0.1.9",
+		"product_version": "0.1.9"
 	},
 	"info": {
 		"0409": {
-			"FileVersion": "0.1.8",
-			"ProductVersion": "0.1.8",
+			"FileVersion": "0.1.9",
+			"ProductVersion": "0.1.9",
 			"CompanyName": "Netro",
 			"FileDescription": "Netro",
 			"LegalCopyright": "(c) 2026 Netro",

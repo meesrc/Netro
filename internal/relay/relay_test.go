@@ -106,3 +106,28 @@ func TestFailureEndsBothSides(t *testing.T) {
 		t.Error("the relay did not end")
 	}
 }
+
+// A receiver that stops taking data while its connection stays up does not
+// hold the relay for good.
+func TestStalledReceiverEndsRelay(t *testing.T) {
+	old := writeStall
+	writeStall = 500 * time.Millisecond
+	defer func() { writeStall = old }()
+
+	client, server, done := piped(t)
+	_ = client.SetReadBuffer(4 << 10)
+	// The server keeps sending; the client reads nothing.
+	go func() {
+		chunk := make([]byte, 64<<10)
+		for {
+			if _, err := server.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the relay is still waiting on a receiver that takes nothing")
+	}
+}

@@ -24,6 +24,7 @@ func NewMonitor(*logx.Log) (*Monitor, error) { return nil, errUnsupported }
 func (m *Monitor) Control() outbound.Control { return nil }
 func (m *Monitor) Close()                    {}
 func (m *Monitor) OnNetworkChange(func())    {}
+func (m *Monitor) OnInterfaceChange(func())  {}
 
 func Addresses() []netip.Prefix { return nil }
 

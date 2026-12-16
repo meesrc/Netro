@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"sync"
 	"syscall"
 	"testing"
@@ -387,4 +388,127 @@ func TestUDPFlowDeadlineAndClose(t *testing.T) {
 	if _, _, err := pc.ReadFrom(make([]byte, 16)); !errors.Is(err, net.ErrClosed) {
 		t.Errorf("read after Close: %v", err)
 	}
+}
+
+// slowProxy is a udpProxy whose associations take a while to open.
+type slowProxy struct {
+	udpProxy
+	wait chan struct{}
+}
+
+func (p *slowProxy) ListenPacket(ctx context.Context) (outbound.PacketConn, error) {
+	select {
+	case <-p.wait:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return p.udpProxy.ListenPacket(ctx)
+}
+
+// A way out that is slow to open holds up neither the other ways of the
+// flow nor its own packets, which go out once it is open.
+func TestUDPFlowSlowWayDoesNotStallOthers(t *testing.T) {
+	stun := netip.MustParseAddrPort("198.51.100.7:3478")
+	echo := newUDPEcho(t, "udp4", "127.0.0.1:0")
+	proxy := &slowProxy{wait: make(chan struct{})}
+	d := NewDialer(udpRouter(t), proxy, &outbound.Direct{})
+	pc, err := d.ListenPacketTo(context.Background(), echo.addr, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+
+	start := time.Now()
+	if _, err := pc.WriteTo([]byte("stun"), stun); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("a write for a way being opened took %v", took)
+	}
+	exchange(t, pc, "lan", echo.addr) // not held up
+	close(proxy.wait)
+	_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 64)
+	n, from, err := pc.ReadFrom(buf)
+	if err != nil || string(buf[:n]) != "stun" || from != stun {
+		t.Fatalf("the packet that waited: %q from %s, %v", buf[:n], from, err)
+	}
+}
+
+// brokenAssociation fails every write and never fails a read: what a socket
+// on a network that has gone can look like.
+type brokenAssociation struct{ udpAssociation }
+
+func (c *brokenAssociation) WriteTo([]byte, netip.AddrPort) (int, error) {
+	return 0, errors.New("network is unreachable")
+}
+
+type breakingProxy struct {
+	udpProxy
+	broken bool
+}
+
+func (p *breakingProxy) ListenPacket(ctx context.Context) (outbound.PacketConn, error) {
+	p.mu.Lock()
+	broken := !p.broken
+	p.broken = true
+	p.mu.Unlock()
+	if broken {
+		p.mu.Lock()
+		p.opened++
+		p.mu.Unlock()
+		return &brokenAssociation{udpAssociation{echo: make(chan udpPacket, 16), done: make(chan struct{})}}, nil
+	}
+	return p.udpProxy.ListenPacket(ctx)
+}
+
+// A way whose writes keep failing is given up and opened again.
+func TestUDPFlowReplacesWayThatFailsWrites(t *testing.T) {
+	stun := netip.MustParseAddrPort("198.51.100.7:3478")
+	proxy := &breakingProxy{}
+	d := NewDialer(udpRouter(t), proxy, &outbound.Direct{})
+	pc, err := d.ListenPacketTo(context.Background(), stun, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	for range udpWriteFailures {
+		if _, err := pc.WriteTo([]byte("lost"), stun); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exchange(t, pc, "again", stun)
+	if proxy.opened != 2 {
+		t.Errorf("%d associations, want 2", proxy.opened)
+	}
+}
+
+// A name that is sent directly is dialled as the name, so every address it
+// has is tried, not only the one the rules looked at ("localhost" is looked
+// at as 127.0.0.1; here only ::1 answers).
+func TestDirectNameTriesEveryAddress(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	if addrs, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip", "localhost"); err != nil || len(addrs) < 2 {
+		t.Skipf("localhost does not have both addresses here: %v %v", addrs, err)
+	}
+	d := NewDialer(udpRouter(t), &udpProxy{}, &outbound.Direct{})
+	port := ln.Addr().(*net.TCPAddr).Port
+	conn, err := d.DialContext(context.Background(), "tcp", net.JoinHostPort("localhost", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	conn.Close()
 }

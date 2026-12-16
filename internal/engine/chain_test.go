@@ -80,7 +80,7 @@ func TestChainGoesNodeByNode(t *testing.T) {
 	a, b, c := newNode(t, "a", config.ProxySOCKS5), newNode(t, "b", config.ProxyHTTP), newNode(t, "c", config.ProxySOCKS5)
 	hops := []config.Profile{a.profile, b.profile, c.profile}
 	e := New(logx.New(50), t.TempDir())
-	w, err := e.open(hops, "", nil, func(string, ...any) {})
+	w, err := e.open(hops, "", nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestChainGoesNodeByNode(t *testing.T) {
 	}
 
 	// One server alone is no chain: it keeps what it can do.
-	single, err := e.open(hops[:1], "", nil, func(string, ...any) {})
+	single, err := e.open(hops[:1], "", nil, nil, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestChainThroughXray(t *testing.T) {
 	outbound, _ := json.Marshal(map[string]any{"protocol": "socks", "settings": map[string]any{
 		"servers": []any{map[string]any{"address": "127.0.0.1", "port": b.profile.Port}}}})
 	x := config.Profile{ID: "x", Name: "x", Type: config.ProxyXray, Xray: string(outbound)}
-	w, err := e.open([]config.Profile{a.profile, x, c.profile}, "", nil, t.Logf)
+	w, err := e.open([]config.Profile{a.profile, x, c.profile}, "", nil, nil, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestChainThroughXray(t *testing.T) {
 
 	// A server that needs UDP cannot come after another.
 	hy := config.Profile{ID: "h", Name: "h", Type: config.ProxyXray, Xray: "hysteria2://pw@198.51.100.1:443"}
-	if _, err := e.open([]config.Profile{a.profile, hy}, "", nil, t.Logf); err == nil || !strings.Contains(err.Error(), "first node") {
+	if _, err := e.open([]config.Profile{a.profile, hy}, "", nil, nil, t.Logf); err == nil || !strings.Contains(err.Error(), "first node") {
 		t.Errorf("hysteria2 as second node: %v", err)
 	}
 }

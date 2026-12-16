@@ -112,14 +112,42 @@ func (s *Service) putServers(sub config.Subscription, profiles []config.Profile)
 			kept = append(kept, p)
 		}
 	}
-	for _, p := range profiles {
-		p.Sub, p.Group = sub.ID, ""
-		for i, was := range old {
-			if was.ID != "" && config.SameServer(was, p) {
-				p.ID, old[i].ID = was.ID, ""
+	for i := range profiles {
+		profiles[i].Sub, profiles[i].Group = sub.ID, ""
+		for j, was := range old {
+			if was.ID != "" && config.SameServer(was, profiles[i]) {
+				profiles[i].ID, old[j].ID = was.ID, ""
 				break
 			}
 		}
+	}
+	// A server that has changed (new credentials or address, as providers
+	// do now and then) but kept its name is still the same server, where
+	// the name tells it apart in both lists: it keeps its ID, so it stays
+	// selected, and the session through it moves to its new settings
+	// (afterServersChanged) instead of to another server.
+	names := func(list []config.Profile, withID bool) map[string]int {
+		n := map[string]int{}
+		for _, p := range list {
+			if (p.ID != "") == withID {
+				n[p.Name]++
+			}
+		}
+		return n
+	}
+	oldNames, newNames := names(old, true), names(profiles, false)
+	for i, p := range profiles {
+		if p.ID != "" || p.Name == "" || newNames[p.Name] != 1 || oldNames[p.Name] != 1 {
+			continue
+		}
+		for j, was := range old {
+			if was.ID != "" && was.Name == p.Name && was.Type == p.Type {
+				profiles[i].ID, old[j].ID = was.ID, ""
+				break
+			}
+		}
+	}
+	for _, p := range profiles {
 		if p.ID == "" {
 			p.ID = newID()
 		}
@@ -138,20 +166,30 @@ func (s *Service) putServers(sub config.Subscription, profiles []config.Profile)
 }
 
 // afterServersChanged moves a running session to the selected server when
-// the one it uses is no longer there.
+// the one it uses is no longer there, and connects it again when that
+// server (or a server of its chain) has new settings: the old ones may
+// stop working at any moment.
 func (s *Service) afterServersChanged() error {
 	info, running := s.engine.Running()
 	if !running {
 		return nil
 	}
 	s.mu.Lock()
-	gone := s.cfg.Find(info.Profile.ID) == nil
+	now := s.cfg.Find(info.Profile.ID)
 	none := s.cfg.Find(s.cfg.ActiveID) == nil
+	changed := false
+	if now != nil {
+		hops, err := s.hops(*now)
+		changed = err != nil || !config.SameServer(*now, info.Profile) || len(hops) != len(info.Hops)
+		for i := 0; !changed && i < len(hops); i++ {
+			changed = hops[i].ID != info.Hops[i].ID || !config.SameServer(hops[i], info.Hops[i])
+		}
+	}
 	s.mu.Unlock()
-	if !gone {
+	if now != nil && !changed {
 		return nil
 	}
-	if none {
+	if now == nil && none {
 		return s.Disconnect()
 	}
 	return s.reconnect()

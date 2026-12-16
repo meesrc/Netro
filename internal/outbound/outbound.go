@@ -58,6 +58,39 @@ type Server struct {
 	// Via, when set, is the proxy through which this one is reached: the
 	// previous server of a chain. Only TCP can be carried that way.
 	Via Dialer
+	// Resolve, when set, finds the addresses of a host name in Address
+	// (instead of the system, which in TUN mode would ask through the
+	// tunnel, that is through this very server). The addresses are kept for
+	// a while, and looked up again when none of them can be reached any more:
+	// a server whose address changes is followed without reconnecting.
+	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	addrs   *addrCache
+}
+
+// addrCache holds the addresses last found for the server.
+type addrCache struct {
+	mu    sync.Mutex
+	addrs []netip.Addr
+	found time.Time
+}
+
+// addrsFor is how long the addresses found for a server are used before
+// they are looked up again.
+const addrsFor = 5 * time.Minute
+
+func (c *addrCache) get() []netip.Addr {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.found) > addrsFor {
+		return nil
+	}
+	return c.addrs
+}
+
+func (c *addrCache) set(addrs []netip.Addr) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.addrs, c.found = addrs, time.Now()
 }
 
 // New builds the Dialer for a profile. address overrides the profile's
@@ -68,10 +101,19 @@ func New(p config.Profile, address string, control Control) (Dialer, error) {
 
 // NewVia is New for a proxy that is reached through another one (nil: directly).
 func NewVia(p config.Profile, address string, control Control, via Dialer) (Dialer, error) {
-	if address == "" {
-		address = net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
+	return NewServer(p, Server{Address: address, Control: control, Via: via})
+}
+
+// NewServer builds the Dialer for a profile reached as srv says; the
+// address and credentials come from the profile where srv leaves them out.
+func NewServer(p config.Profile, srv Server) (Dialer, error) {
+	if srv.Address == "" {
+		srv.Address = net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
 	}
-	srv := Server{Address: address, Username: p.Username, Password: p.Password, Control: control, Via: via}
+	srv.Username, srv.Password = p.Username, p.Password
+	if srv.Resolve != nil {
+		srv.addrs = &addrCache{}
+	}
 	switch p.Type {
 	case config.ProxySOCKS5:
 		return &SOCKS5{Server: srv}, nil
@@ -91,7 +133,45 @@ func (s *Server) dial(ctx context.Context, network, address string) (net.Conn, e
 		return s.Via.DialContext(ctx, network, address)
 	}
 	d := net.Dialer{Timeout: handshakeTimeout, KeepAlive: 30 * time.Second, Control: s.Control}
-	return d.DialContext(ctx, network, address)
+	host, port, err := net.SplitHostPort(address)
+	if s.Resolve == nil || err != nil {
+		return d.DialContext(ctx, network, address)
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return d.DialContext(ctx, network, address)
+	}
+	addrs := s.addrs.get()
+	cached := len(addrs) > 0
+	for {
+		if len(addrs) == 0 {
+			found, err := s.Resolve(ctx, host)
+			if err != nil {
+				return nil, fmt.Errorf("resolve %s: %w", host, err)
+			}
+			if len(found) == 0 {
+				return nil, fmt.Errorf("resolve %s: no address", host)
+			}
+			s.addrs.set(found)
+			addrs = found
+		}
+		var errs []error
+		for _, a := range addrs {
+			conn, err := d.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		// None of the addresses kept answers: the server may have moved.
+		if !cached || ctx.Err() != nil {
+			return nil, errors.Join(errs...)
+		}
+		s.addrs.set(nil)
+		addrs, cached = nil, false
+	}
 }
 
 // withDeadline bounds a protocol handshake by ctx and handshakeTimeout, and

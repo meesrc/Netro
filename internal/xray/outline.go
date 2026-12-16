@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"strconv"
@@ -149,6 +150,7 @@ func (o *Outline) Config(port int) ([]byte, error) {
 			doc[k] = v
 		}
 	}
+	doc["policy"] = withTimeouts(doc["policy"])
 	doc["inbounds"] = []any{map[string]any{
 		"tag":      "netro",
 		"listen":   "127.0.0.1",
@@ -168,6 +170,43 @@ func (o *Outline) Config(port int) ([]byte, error) {
 	}
 	doc["log"] = log
 	return json.Marshal(doc)
+}
+
+// levelTimeouts replace the core's own defaults (connIdle 300, uplinkOnly 2,
+// downlinkOnly 5 seconds), which cut what the app's own relay keeps:
+// connections that are quiet for minutes (SSH, push mail, long polls), and a
+// download that goes on after the client has finished sending, which the
+// relay gives two minutes (relay.halfCloseLinger). Dead connections are still
+// found by TCP keepalive.
+var levelTimeouts = map[string]any{
+	"connIdle":     3600,
+	"uplinkOnly":   120,
+	"downlinkOnly": 120,
+}
+
+// withTimeouts returns policy with levelTimeouts filled in for level 0 (the
+// level of the app's inbound), where the configuration does not set them.
+func withTimeouts(policy any) map[string]any {
+	out := map[string]any{}
+	if m, ok := policy.(map[string]any); ok {
+		maps.Copy(out, m)
+	}
+	levels := map[string]any{}
+	if m, ok := out["levels"].(map[string]any); ok {
+		maps.Copy(levels, m)
+	}
+	level := map[string]any{}
+	if m, ok := levels["0"].(map[string]any); ok {
+		maps.Copy(level, m)
+	}
+	for k, v := range levelTimeouts {
+		if _, set := level[k]; !set {
+			level[k] = v
+		}
+	}
+	levels["0"] = level
+	out["levels"] = levels
+	return out
 }
 
 func (o *Outline) findServers() {

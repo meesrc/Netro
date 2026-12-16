@@ -51,7 +51,13 @@ TUN 代码已按 sing-tun v0.9.6 的接口实现并通过三平台编译，但�
 - macOS 的防绕过规则（`tunnel/guard_darwin.go`，pf，随「严格路由」开启）**没有在 macOS 上运行过**，pf 规则的语法也没有经 `pfctl` 检查过，只有规则文本和 token 解析的单元测试；绑定物理网卡地址的 socket 在 macOS 上是否真的绕过 TUN 也没有验证（按 scoped routing 推断）。实机验证：`sudo NETRO_PF_TEST=1 go test -run PF -v ./internal/tunnel/`（以 nobody 身份的子进程验证拦截、以 root 验证放行、模拟崩溃后的清除）。已知取舍：按用户而不是按程序放行（pf 认不出程序路径），所有 root 程序都不受限；非 root 的系统服务若绑定物理网卡访问公网（例如按网卡发出的 DNS 查询）会被拦；虚拟机共享网络等转发流量没有所属用户，也会被拦；UDP 服务对公网的回复会被拦（TCP 只拦新连接）；系统没加载任何 pf 规则时会加载系统自带的 `/etc/pf.conf`，已加载了不含 `com.apple/*` 锚点的自定义规则时拒绝连接并提示关闭严格路由。Netro 异常退出后到下次启动之前，非 root 程序上不了网。
 - Linux 的策略路由不看 socket 绑定的源地址，这类流量照样进入 TUN，不需要额外处理（没有实测）。
 - WebRTC 的 host candidate（浏览器把本机网卡地址写进连接信息，经网页自己的信令发出）不经过任何网络层的处理，代理拦不住；网卡上有公网 IPv6 / IPv4 地址时只能在浏览器里限制（见 README「WebRTC 与真实 IP」）。系统代理模式不接管 UDP，不防 WebRTC 泄露。
-- 代理服务器域名在连接时解析一次并固定，服务器换 IP 后需要重新连接。
+- TUN 模式下代理服务器的域名经直连 DNS 解析，地址用 5 分钟，连不上时重新解析；只在单元测试里验证过，没有拿真实的 DDNS 服务器试过。（Xray 类型的服务器由内核自己解析，不受这一条影响。）
+- 网络变化时断开旧连接（`Engine.interrupt`）只有单元测试，没有在任何系统上实际切换 Wi-Fi / 网线、睡眠唤醒验证过；判断「换了网络」靠 sing-tun 的默认网卡监视：Windows 上它只看 IPv4 默认路由并跳过虚拟网卡类型的适配器（只有 IPv6 上行，或上行本身是虚拟网卡时认不出默认网卡），Linux 上取主路由表里第一条默认路由、不比较跃点数。这两处在 sing-tun 里，改不了。
+- 回到同一个网络（同一网卡、同一地址）不算变化，旧连接保留；睡眠时间长到运营商 NAT 已经忘掉这些连接时，它们仍要等 TCP keepalive（约 5 分钟）才断。
+- 系统代理被别的程序改掉时只记警告，不抢回来；Windows 上只写注册表的 `ProxyEnable` / `ProxyServer` / `ProxyOverride` 并广播设置变化，没有经 `INTERNET_OPTION_PER_CONNECTION_OPTION` 设置，是否有程序只认后者没有验证过。
+- 远程 DNS 每次查询新建一条经代理的 TCP 连接，没有复用；相同问题会合并、代理不通时用过期 1 小时内的缓存应答，所以短暂抖动不影响已访问过的网站，但新域名仍要等代理恢复。
+- 本地 HTTP 代理转发明文 HTTP（非 CONNECT）响应正文时，客户端中途离开而源站一直不发数据，这条连接要等源站再发数据或 TCP keepalive 发现源站断开才释放；CONNECT（HTTPS）不受影响。
+- TUN 的默认 MTU 是 9000（和 sing-box 一样，TCP 吞吐更好）；代理的 UDP 不会产生「包太大」的 ICMP，所以在 TUN 里再跑一个用大包且设了不分片的 UDP 程序（例如另一个 VPN）可能丢包，这时把 MTU 改成 1500。
 - Linux（WebKitGTK）和 macOS（WKWebView）的系统 WebView 会在用户目录下建自己的缓存目录（`~/.cache`、`~/.local/share`、`~/Library/WebKit` 等），Wails v3 只在 Windows 上提供指定位置的选项，所以这两个系统上有少量文件落在 `data/` 之外。里面没有 Netro 的数据（界面语言等选项都存在 `data/config.json`）。这一条是按 WebKit 的默认行为写的，没有在这两个系统上实际查看过。
 - Windows 上 `data/webview/` 去不掉（WebView2 必须有一个用户数据目录）。用浏览器参数关掉缓存后，新建的目录实测约 2 MB（不加参数约 5 MB）；长期使用后的大小没有观察过。加参数后只确认了程序能启动并建出窗口，界面没有截图确认（测试用的远程会话无法截图）。
 - 系统代理模式在连接前记下原来的系统代理设置（`sysproxy.Snapshot`），断开或崩溃后下次启动时原样还原（`sysproxy.Restore`），而不是简单地关掉。Windows 上已实测（原有代理服务器、例外列表和自动配置脚本都能还原）；**Linux（GSettings / KDE）和 macOS（networksetup）的还原代码没有运行过**，只有 macOS 输出的解析有单元测试。macOS 上带认证的代理还原后不会恢复“需要认证”的勾选。连接期间 Windows 的自动配置脚本（PAC）地址会被暂时移除，否则系统会优先用脚本而不是 Netro。

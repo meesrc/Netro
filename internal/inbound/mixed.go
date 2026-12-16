@@ -547,10 +547,12 @@ const maxRequestHead = 64 << 10
 // maxResponseHead is how much may be read from the origin before the head of
 // its answer is complete (interim answers included), and responseHeadTimeout
 // how long it may take. The limit counts what the buffer reads ahead of the
-// head too, so it leaves room for that.
+// head too, so it leaves room for that. The time is long: a long poll is an
+// answer whose head comes when there is news, and cutting it would be a
+// dropped connection; an origin that is gone is found by TCP keepalive.
 const (
 	maxResponseHead     = 128 << 10
-	responseHeadTimeout = 5 * time.Minute
+	responseHeadTimeout = 30 * time.Minute
 )
 
 var (

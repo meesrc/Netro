@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 
 	"netro/internal/config"
 	"netro/internal/inbound"
@@ -18,6 +19,9 @@ type way struct {
 	dialer  outbound.Dialer
 	hops    []config.Profile
 	closers []func() // what was started for it: cores, and the ports that lead them out
+	// failed holds, of each core, what is closed when it was given up on
+	// (xray.Process.Failed).
+	failed []<-chan struct{}
 }
 
 func (w *way) close() {
@@ -44,14 +48,14 @@ func hopsOf(p config.Profile, hops []config.Profile) ([]config.Profile, error) {
 	return hops, nil
 }
 
-// open builds the way through hops. firstAddr and control are for the socket
-// to the first of them (see outbound.New); the others are not reached from
-// this machine. What the cores print goes to logf.
+// open builds the way through hops. firstAddr, control and resolve are for
+// the socket to the first of them (see outbound.Server); the others are not
+// reached from this machine. What the cores print goes to logf.
 //
 // A server of type "xray" gets a core of its own. One that is not first has
 // to connect through the servers before it: for that a port on this machine
 // leads through them, and the core is told to go out by it.
-func (e *Engine) open(hops []config.Profile, firstAddr string, control outbound.Control, logf func(string, ...any)) (_ *way, err error) {
+func (e *Engine) open(hops []config.Profile, firstAddr string, control outbound.Control, resolve func(context.Context, string) ([]netip.Addr, error), logf func(string, ...any)) (_ *way, err error) {
 	w := &way{hops: hops}
 	// Whatever was started is stopped again when a later server fails.
 	defer func() {
@@ -66,12 +70,11 @@ func (e *Engine) open(hops []config.Profile, firstAddr string, control outbound.
 			label = fmt.Sprintf("node %d (%s): ", i+1, hop.Name)
 		}
 		if hop.Type != config.ProxyXray {
-			address := ""
-			var c outbound.Control
+			srv := outbound.Server{Via: previous}
 			if i == 0 {
-				address, c = firstAddr, control
+				srv.Address, srv.Control, srv.Resolve = firstAddr, control, resolve
 			}
-			if previous, err = outbound.NewVia(hop, address, c, previous); err != nil {
+			if previous, err = outbound.NewServer(hop, srv); err != nil {
 				return nil, fmt.Errorf("%s%w", label, err)
 			}
 			continue
@@ -114,6 +117,7 @@ func (e *Engine) open(hops []config.Profile, firstAddr string, control outbound.
 			return nil, fmt.Errorf("%s%w", label, err)
 		}
 		w.closers = append(w.closers, core.Stop)
+		w.failed = append(w.failed, core.Failed())
 		logf("xray: %score running, SOCKS5 on 127.0.0.1:%d", label, core.Port)
 		// From here on this server is the core's port on this machine, which
 		// is not reached through any network interface.

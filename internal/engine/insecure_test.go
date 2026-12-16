@@ -48,7 +48,7 @@ func TestSkipVerification(t *testing.T) {
 		var lines []string
 		logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 		link := fmt.Sprintf("trojan://pw@%s?security=tls&sni=example.com&type=tcp%s", srv.Listener.Addr(), c.query)
-		w, err := e.open([]config.Profile{{ID: "x", Name: "x", Type: config.ProxyXray, Xray: link}}, "", nil, logf)
+		w, err := e.open([]config.Profile{{ID: "x", Name: "x", Type: config.ProxyXray, Xray: link}}, "", nil, nil, logf)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

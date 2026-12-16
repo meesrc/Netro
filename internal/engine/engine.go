@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -54,7 +55,9 @@ type Stats struct {
 
 // Info describes the running session.
 type Info struct {
-	Profile    config.Profile
+	Profile config.Profile
+	// Hops are the servers of a node chain, as the session uses them.
+	Hops       []config.Profile
 	Mode       config.Mode
 	ListenAddr string
 	TunName    string
@@ -74,12 +77,27 @@ type Engine struct {
 	// pf rules); see tunnel.RecoverGuard.
 	guardState string
 
+	// OnFailure, when set, is called on a goroutine of its own when the
+	// running session stops working for good without having been stopped
+	// (an Xray core that cannot be kept running): what goes through it fails
+	// until a new session replaces it.
+	OnFailure func(error)
+
+	// mu is held while a session is started, changed or stopped. Starting
+	// and stopping can take seconds; what only looks at the session reads
+	// active, which is never held up by them.
 	mu      sync.Mutex
 	session *session
+	active  atomic.Pointer[session]
 
 	upload      atomic.Uint64
 	download    atomic.Uint64
 	connections atomic.Int64
+
+	// live holds the connections and UDP flows that are open, so that they
+	// can be ended together when the network changes (see interrupt).
+	liveMu sync.Mutex
+	live   map[io.Closer]struct{}
 }
 
 type session struct {
@@ -99,6 +117,12 @@ type session struct {
 	// previousProxy is what the system proxy was before this session set it
 	// (see sysproxy.Snapshot).
 	previousProxy string
+	// ended is closed when the session is torn down.
+	ended chan struct{}
+	// proxyMu keeps keepProxy from setting the system proxy again while it
+	// is being restored, and holds proxy: what the system proxy is set to.
+	proxyMu sync.Mutex
+	proxy   sysproxy.Settings
 }
 
 // proxyMarker is the content of the marker file.
@@ -110,7 +134,7 @@ type proxyMarker struct {
 // New returns an idle engine. stateDir is where the crash-recovery marker is
 // kept; it may be empty to disable recovery.
 func New(log *logx.Log, stateDir string) *Engine {
-	e := &Engine{log: log}
+	e := &Engine{log: log, live: map[io.Closer]struct{}{}}
 	if stateDir != "" {
 		e.marker = filepath.Join(stateDir, "sysproxy.active")
 		e.xrayDir = filepath.Join(stateDir, "xray")
@@ -164,12 +188,11 @@ func (e *Engine) RecoverSystemProxy() {
 
 // Running returns the current session, if any.
 func (e *Engine) Running() (Info, bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.session == nil {
+	sess := e.active.Load()
+	if sess == nil {
 		return Info{}, false
 	}
-	return e.session.info, true
+	return sess.info, true
 }
 
 // Stats returns the traffic counters of the current session.
@@ -229,7 +252,7 @@ func (e *Engine) Start(opts Options) error {
 		return fmt.Errorf("rule set %q: %w", rules.Name, err)
 	}
 
-	sess := &session{info: Info{Profile: p, Mode: s.Mode, StartedAt: time.Now()}, extra: extra}
+	sess := &session{info: Info{Profile: p, Hops: opts.Hops, Mode: s.Mode, StartedAt: time.Now()}, extra: extra, ended: make(chan struct{})}
 	// Undo whatever was set up if a later step fails.
 	ok := false
 	defer func() {
@@ -240,32 +263,56 @@ func (e *Engine) Start(opts Options) error {
 
 	var control outbound.Control
 	var directDNS []string
+	var direct *dns.Direct
+	var resolve func(context.Context, string) ([]netip.Addr, error)
 	autoDNS := false
-	serverAddr := ""
 	if s.Mode == config.ModeTun {
-		// Like the proxy address below, this has to be read while the
-		// system still describes the physical network.
+		// This has to be read while the system still describes the
+		// physical network.
 		directDNS, autoDNS = e.directDNSServers(s.Tun.DirectDNS)
-		// Resolve the proxy host before the tunnel captures DNS: resolving
-		// it later would need the proxy, which needs the address.
-		// (An Xray core finds its server itself; see xrayRules. Of a chain
-		// only the first server is reached from this machine.)
-		if first := hops[0]; first.Type != config.ProxyXray {
-			ip, err := resolveHost(first.Host)
-			if err != nil {
-				return fmt.Errorf("resolve proxy server %q: %w", first.Host, err)
-			}
-			serverAddr = net.JoinHostPort(ip.String(), strconv.Itoa(first.Port))
-		}
 		var err error
 		sess.monitor, err = tunnel.NewMonitor(e.log)
 		if err != nil {
 			return err
 		}
 		control = sess.monitor.Control()
+		// Split DNS: what connects directly by name is also resolved
+		// directly, through a socket bound to the physical interface (its
+		// Match is set below, once the rules are in place).
+		direct = &dns.Direct{Dial: (&outbound.Direct{Control: control}).DialContext}
+		direct.SetServers(directDNS)
+		// The proxy server's name is resolved that way too: through the
+		// system it would be asked through the tunnel, that is through the
+		// proxy, which needs the address. It is looked up now, to fail
+		// early, and again whenever the addresses found stop answering.
+		// (An Xray core finds its server itself; see xrayRules. Of a chain
+		// only the first server is reached from this machine.)
+		if first := hops[0]; first.Type != config.ProxyXray {
+			if _, err := netip.ParseAddr(first.Host); err != nil {
+				resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
+					ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+					defer cancel()
+					return direct.LookupIP(ctx, host)
+				}
+				if _, err := resolve(context.Background(), first.Host); err != nil {
+					return fmt.Errorf("resolve proxy server %q: %w", first.Host, err)
+				}
+			}
+		}
+	} else if tunnel.Supported {
+		// Not needed to bind sockets here, only to notice that the network
+		// has changed (see below). Without it that goes unnoticed, which is
+		// no reason not to connect.
+		if sess.monitor, err = tunnel.NewMonitor(e.log); err != nil {
+			e.log.Warnf("network changes will not be noticed: %v", err)
+			sess.monitor = nil
+		}
+	}
+	if sess.monitor != nil {
+		sess.monitor.OnInterfaceChange(func() { e.interrupt(sess) })
 	}
 
-	sess.way, err = e.open(hops, serverAddr, control, e.log.Infof)
+	sess.way, err = e.open(hops, "", control, resolve, e.log.Infof)
 	if err != nil {
 		return err
 	}
@@ -280,13 +327,8 @@ func (e *Engine) Start(opts Options) error {
 		resolver = dns.New(sess.dialer.DialContext, s.Tun.DNS)
 		resolver.BlockAAAA = !s.Tun.IPv6
 		routed.Reverse = resolver.NameFor
-		// Split DNS: what connects directly by name is also resolved
-		// directly, through a socket bound to the physical interface.
-		resolver.Direct = &dns.Direct{
-			Dial:  routed.Direct.DialContext,
-			Match: routed.DirectByName,
-		}
-		resolver.Direct.SetServers(directDNS)
+		direct.Match = routed.DirectByName
+		resolver.Direct = direct
 		if autoDNS {
 			// Follow the system DNS when the machine moves to another network.
 			sess.dnsWatch = newDNSWatcher(e.log, resolver, directDNS, systemDNS)
@@ -345,10 +387,12 @@ func (e *Engine) Start(opts Options) error {
 				_ = os.WriteFile(e.marker, data, 0o600)
 			}
 		}
+		sess.proxy = next
 		if err := sysproxy.Set(next); err != nil {
 			return fmt.Errorf("set system proxy: %w", err)
 		}
 		e.log.Infof("system proxy set to 127.0.0.1:%d", s.MixedPort)
+		go e.keepProxy(sess)
 	case config.ModeTun:
 		// The Xray core connects to its servers itself; the leak guard must
 		// let it, like Netro.
@@ -382,7 +426,149 @@ func (e *Engine) Start(opts Options) error {
 
 	e.log.Infof("connected through %s proxy %s:%d, rules: %s", p.Type, p.Host, p.Port, rules.Name)
 	e.session = sess
+	e.active.Store(sess)
+	e.watch(sess)
 	ok = true
+	return nil
+}
+
+// proxyCheckEvery is how often the system proxy is checked to still point
+// at the session.
+var proxyCheckEvery = 30 * time.Second
+
+// keepProxy watches the system proxy of a session in system-proxy mode.
+// When the network changes it is set again: a network that was not there
+// before (a USB adapter, a phone's hotspot on macOS, where each has
+// settings of its own) would otherwise go without. When another program
+// has replaced it, that is said in the log, once: setting it back would be
+// a fight with that program, which may be there for a reason (a company
+// VPN), and the user can connect again to set it.
+func (e *Engine) keepProxy(sess *session) {
+	changed := make(chan struct{}, 1)
+	if sess.monitor != nil {
+		sess.monitor.OnNetworkChange(func() {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		})
+	}
+	tick := time.NewTicker(proxyCheckEvery)
+	defer tick.Stop()
+	warned := false
+	for {
+		select {
+		case <-sess.ended:
+			return
+		case <-changed:
+			// Changes come in bursts; set it once they have settled.
+			select {
+			case <-time.After(2 * time.Second):
+			case <-sess.ended:
+				return
+			}
+			for len(changed) > 0 {
+				<-changed
+			}
+			sess.proxyMu.Lock()
+			select {
+			case <-sess.ended:
+				sess.proxyMu.Unlock()
+				return
+			default:
+			}
+			if next := sess.proxy; sysproxy.OwnedBy(next.Host, next.Port) {
+				if err := sysproxy.Set(next); err != nil {
+					e.log.Warnf("setting the system proxy again after a network change: %v", err)
+				}
+			}
+			sess.proxyMu.Unlock()
+		case <-tick.C:
+		}
+		sess.proxyMu.Lock()
+		next := sess.proxy
+		sess.proxyMu.Unlock()
+		owned := sysproxy.OwnedBy(next.Host, next.Port)
+		if !owned && !warned {
+			e.log.Warnf("the system proxy no longer points at Netro (127.0.0.1:%d): another program has changed it, and programs that use it no longer go through Netro. Connect again to set it", next.Port)
+		}
+		warned = !owned
+	}
+}
+
+// interrupt ends every open connection and UDP flow when the network has
+// changed under the running session (sess): they are bound to an interface,
+// or come from an address, that is gone, and would hang for minutes until
+// TCP gives up on them. Programs then connect again, by the new network.
+// (What goes through an Xray core ends there too: the core drops a
+// connection whose client has closed it.)
+func (e *Engine) interrupt(sess *session) {
+	if e.active.Load() != sess {
+		return
+	}
+	e.liveMu.Lock()
+	all := make([]io.Closer, 0, len(e.live))
+	for c := range e.live {
+		all = append(all, c)
+	}
+	e.liveMu.Unlock()
+	for _, c := range all {
+		_ = c.Close()
+	}
+	e.log.Infof("the network has changed: %d open connections were closed, to be made again through the new one", len(all))
+}
+
+func (e *Engine) track(c io.Closer) {
+	e.liveMu.Lock()
+	e.live[c] = struct{}{}
+	e.liveMu.Unlock()
+}
+
+func (e *Engine) untrack(c io.Closer) {
+	e.liveMu.Lock()
+	delete(e.live, c)
+	e.liveMu.Unlock()
+}
+
+// watch reports, through OnFailure, an Xray core of the session that was
+// given up on, as long as the session is the one running.
+func (e *Engine) watch(sess *session) {
+	for _, failed := range sess.way.failed {
+		go func() {
+			select {
+			case <-failed:
+			case <-sess.ended:
+				return
+			}
+			if e.active.Load() != sess {
+				return
+			}
+			e.log.Errorf("the Xray core of this session cannot be kept running")
+			if e.OnFailure != nil {
+				e.OnFailure(errors.New("the Xray core cannot be kept running"))
+			}
+		}()
+	}
+}
+
+// SetBypass changes the addresses that the system proxy leaves alone, in
+// place: nothing else depends on them, and open connections carry on. It
+// does nothing when idle or when the session does not set the system proxy.
+func (e *Engine) SetBypass(bypass []string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	sess := e.session
+	if sess == nil || !sess.sysProxy {
+		return nil
+	}
+	sess.proxyMu.Lock()
+	defer sess.proxyMu.Unlock()
+	next := sess.proxy
+	next.Bypass = bypass
+	if err := sysproxy.Set(next); err != nil {
+		return fmt.Errorf("set system proxy: %w", err)
+	}
+	sess.proxy = next
 	return nil
 }
 
@@ -407,9 +593,7 @@ func (e *Engine) UpdateRules(rules config.RuleSet) error {
 // DialContext opens a connection the way the running session would (through
 // the rules, and in TUN mode around the tunnel). It fails when idle.
 func (e *Engine) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	e.mu.Lock()
-	sess := e.session
-	e.mu.Unlock()
+	sess := e.active.Load()
 	if sess == nil {
 		return nil, errors.New("not connected")
 	}
@@ -441,6 +625,7 @@ func (e *Engine) Stop() error {
 	if e.session == nil {
 		return nil
 	}
+	e.active.Store(nil)
 	err := e.teardown(e.session)
 	e.session = nil
 	e.log.Infof("disconnected")
@@ -451,6 +636,7 @@ func (e *Engine) Stop() error {
 // reverse order of creation. The network is restored first so a failure
 // further down cannot leave the machine offline.
 func (e *Engine) teardown(s *session) error {
+	close(s.ended)
 	var errs []error
 	if s.dnsWatch != nil {
 		s.dnsWatch.stop()
@@ -461,6 +647,8 @@ func (e *Engine) teardown(s *session) error {
 		}
 	}
 	if s.sysProxy {
+		s.proxyMu.Lock()
+		defer s.proxyMu.Unlock()
 		if err := sysproxy.Restore(s.previousProxy); err != nil {
 			errs = append(errs, fmt.Errorf("restore system proxy: %w", err))
 		} else if e.marker != "" {
@@ -488,11 +676,38 @@ func (e *Engine) teardown(s *session) error {
 // matched by name, which also makes their names resolve directly.
 func (e *Engine) xrayRules(o *xray.Outline) []config.Rule {
 	var rules []config.Rule
+	direct := func(ip netip.Addr) {
+		ip = ip.Unmap()
+		rules = append(rules, config.Rule{Type: config.RuleIPCIDR, Value: netip.PrefixFrom(ip, ip.BitLen()).String(), Action: config.ActionDirect})
+	}
+	var names []string
 	for _, server := range o.Servers {
 		if ip, err := netip.ParseAddr(server); err == nil {
-			rules = append(rules, config.Rule{Type: config.RuleIPCIDR, Value: netip.PrefixFrom(ip, ip.BitLen()).String(), Action: config.ActionDirect})
+			direct(ip)
 		} else {
 			rules = append(rules, config.Rule{Type: config.RuleDomain, Value: server, Action: config.ActionDirect})
+			names = append(names, server)
+		}
+	}
+	// The addresses of named servers too, found now, while the system still
+	// resolves without the tunnel: the core's connection to its server is
+	// matched by the name seen in it, and with REALITY or a CDN in front
+	// that is another site's name. The process rule below would catch it,
+	// where the program of a connection can be found; this does not depend
+	// on that.
+	found := make([][]netip.Addr, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			found[i], _ = net.DefaultResolver.LookupNetIP(ctx, "ip", name)
+		})
+	}
+	wg.Wait()
+	for _, addrs := range found {
+		for _, ip := range addrs {
+			direct(ip)
 		}
 	}
 	// Whatever else the core connects to (a configuration can hold more
@@ -523,13 +738,11 @@ func (e *Engine) Probe(ctx context.Context, p config.Profile, hops []config.Prof
 	if len(hops) == 1 && hops[0].Type != config.ProxyXray {
 		return Probe(ctx, hops[0])
 	}
-	e.mu.Lock()
-	sess := e.session
-	e.mu.Unlock()
+	sess := e.active.Load()
 	if sess != nil && sess.way != nil && sameHops(sess.way.hops, hops) {
 		return probe(ctx, sess.way.dialer)
 	}
-	w, err := e.open(hops, "", nil, func(string, ...any) {})
+	w, err := e.open(hops, "", nil, nil, func(string, ...any) {})
 	if err != nil {
 		return 0, err
 	}
@@ -589,28 +802,6 @@ func readFull(c net.Conn, b []byte) (int, error) {
 	return n, nil
 }
 
-// resolveHost returns an IP for host, preferring IPv4.
-func resolveHost(host string) (netip.Addr, error) {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		return ip.Unmap(), nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return netip.Addr{}, err
-	}
-	for _, ip := range ips {
-		if ip.Unmap().Is4() {
-			return ip.Unmap(), nil
-		}
-	}
-	if len(ips) == 0 {
-		return netip.Addr{}, errors.New("no address found")
-	}
-	return ips[0], nil
-}
-
 // countingDialer accounts traffic and open connections.
 type countingDialer struct {
 	*route.Dialer
@@ -627,7 +818,9 @@ func (d *countingDialer) DialNamed(ctx context.Context, network, address, sniffe
 		return nil, err
 	}
 	d.engine.connections.Add(1)
-	return &countingConn{Conn: conn, engine: d.engine}, nil
+	c := &countingConn{Conn: conn, engine: d.engine}
+	d.engine.track(c)
+	return c, nil
 }
 
 func (d *countingDialer) ListenPacketTo(ctx context.Context, destination netip.AddrPort, sniffed string) (outbound.PacketConn, error) {
@@ -635,7 +828,9 @@ func (d *countingDialer) ListenPacketTo(ctx context.Context, destination netip.A
 	if err != nil {
 		return nil, err
 	}
-	return &countingPacketConn{PacketConn: pc, engine: d.engine}, nil
+	c := &countingPacketConn{PacketConn: pc, engine: d.engine}
+	d.engine.track(c)
+	return c, nil
 }
 
 type countingConn struct {
@@ -659,6 +854,7 @@ func (c *countingConn) Write(p []byte) (int, error) {
 func (c *countingConn) Close() error {
 	if c.closed.CompareAndSwap(false, true) {
 		c.engine.connections.Add(-1)
+		c.engine.untrack(c)
 	}
 	return c.Conn.Close()
 }
@@ -685,4 +881,9 @@ func (c *countingPacketConn) WriteTo(p []byte, to netip.AddrPort) (int, error) {
 	n, err := c.PacketConn.WriteTo(p, to)
 	c.engine.upload.Add(uint64(n))
 	return n, err
+}
+
+func (c *countingPacketConn) Close() error {
+	c.engine.untrack(c)
+	return c.PacketConn.Close()
 }

@@ -16,7 +16,9 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tun "github.com/sagernet/sing-tun"
@@ -118,6 +120,44 @@ func (m *Monitor) Control() outbound.Control {
 // fires in bursts and from the monitor's goroutine, so fn must return quickly.
 func (m *Monitor) OnNetworkChange(fn func()) {
 	m.network.RegisterCallback(fn)
+}
+
+// OnInterfaceChange registers fn to be called when traffic leaves by
+// another network than before: the default interface is another one, or
+// has other addresses (another Wi-Fi, a cable plugged in, a new DHCP
+// lease). Connections made before are bound to the old one, or come from an
+// address that is no longer there, and would hang until TCP gave up on
+// them. Losing the network for a while and getting the same one back is not
+// a change. fn is called from the monitor's goroutine.
+func (m *Monitor) OnInterfaceChange(fn func()) {
+	var mu sync.Mutex
+	last := m.iface.DefaultInterface()
+	m.iface.RegisterCallback(func(now *control.Interface, _ int) {
+		if now == nil {
+			return
+		}
+		mu.Lock()
+		changed := last != nil && !sameNetwork(last, now)
+		last = now
+		mu.Unlock()
+		if changed {
+			fn()
+		}
+	})
+}
+
+// sameNetwork reports whether a and b are the same interface with the same
+// addresses.
+func sameNetwork(a, b *control.Interface) bool {
+	if a.Index != b.Index || a.Name != b.Name || len(a.Addresses) != len(b.Addresses) {
+		return false
+	}
+	for _, p := range a.Addresses {
+		if !slices.Contains(b.Addresses, p) {
+			return false
+		}
+	}
+	return true
 }
 
 // Addresses returns the prefixes assigned to the TUN device. Anything inside
@@ -360,10 +400,15 @@ func (h *handler) NewDNSPacket(payload []byte, source, destination M.Socksaddr, 
 	go func() {
 		reply, err := h.resolver.Exchange(h.ctx, query)
 		if err != nil {
-			if h.ctx.Err() == nil {
-				h.log.Warnf("%v", err)
+			if h.ctx.Err() != nil {
+				return
 			}
-			return
+			h.log.Warnf("%v", err)
+			// Said at once, so that the client does not sit out its own
+			// timeout before it tries again.
+			if reply = dns.ServFail(query); reply == nil {
+				return
+			}
 		}
 		// The reply must appear to come from the server the client asked.
 		_ = writer.WritePacket(buf.As(dns.FitUDP(query, reply)), destination)
@@ -372,6 +417,16 @@ func (h *handler) NewDNSPacket(payload []byte, source, destination M.Socksaddr, 
 
 // NewConnectionEx proxies one captured TCP connection.
 func (h *handler) NewConnectionEx(ctx context.Context, conn net.Conn, source, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+	if destination.Port == 53 {
+		// DNS over TCP, which clients fall back to when an answer is too
+		// big for UDP (see dns.FitUDP): answered here like the UDP queries
+		// are, not sent on to the address, which may be the device's own.
+		h.resolver.ServeTCP(h.ctx, conn)
+		if onClose != nil {
+			onClose(nil)
+		}
+		return
+	}
 	// Find out which site this is for from the TLS SNI or HTTP Host header,
 	// so that domain rules apply even to addresses we did not resolve.
 	sniffed := ""
@@ -442,6 +497,10 @@ func (h *handler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 		})
 	}
 	defer closeBoth()
+	// The flow ends after udpIdleTimeout without packets either way: one
+	// that only sends (a stream, keepalives nobody answers) is still in use.
+	var lastSent atomic.Int64
+	lastSent.Store(time.Now().UnixNano())
 
 	// proxy -> application
 	go func() {
@@ -451,6 +510,9 @@ func (h *handler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 		for {
 			_ = up.SetReadDeadline(time.Now().Add(udpIdleTimeout))
 			n, from, err := up.ReadFrom(data)
+			if errors.Is(err, os.ErrDeadlineExceeded) && time.Since(time.Unix(0, lastSent.Load())) < udpIdleTimeout {
+				continue
+			}
 			if err != nil {
 				return
 			}
@@ -483,6 +545,7 @@ func (h *handler) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 		}
 		if to.IsIP() {
 			_, err = up.WriteTo(packet.Bytes(), to.AddrPort())
+			lastSent.Store(time.Now().UnixNano())
 		}
 		packet.Release()
 		if err != nil {

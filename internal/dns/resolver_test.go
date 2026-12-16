@@ -273,3 +273,179 @@ func TestFitUDP(t *testing.T) {
 		t.Error("a reply that fits was changed")
 	}
 }
+
+// The same question asked while it is on its way waits for that answer
+// instead of asking again.
+func TestExchangeMergesTheSameQuestion(t *testing.T) {
+	var hits atomic.Int32
+	release := make(chan struct{})
+	serve := fakeServer(t, &hits)
+	r := New(func(ctx context.Context, network, address string) (net.Conn, error) {
+		<-release
+		return serve(ctx, network, address)
+	}, "1.1.1.1")
+	const askers = 10
+	errs := make(chan error, askers)
+	for i := range askers {
+		go func() {
+			reply, err := r.Exchange(context.Background(), buildQuery(t, uint16(100+i), "same.example.", dnsmessage.TypeA))
+			if err == nil && binary.BigEndian.Uint16(reply) != uint16(100+i) {
+				err = errors.New("the reply carries another query's ID")
+			}
+			errs <- err
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	for range askers {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Errorf("the server was asked %d times, want 1", hits.Load())
+	}
+}
+
+// ttlOf returns the TTL of the first answer in reply.
+func ttlOf(t *testing.T, reply []byte) uint32 {
+	t.Helper()
+	var m dnsmessage.Message
+	if err := m.Unpack(reply); err != nil || len(m.Answers) == 0 {
+		t.Fatalf("bad reply (%v): %+v", err, m)
+	}
+	return m.Answers[0].Header.TTL
+}
+
+// age makes every cached answer look as if it had been stored d ago.
+func age(r *Resolver, d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, e := range r.cache {
+		e.stored, e.expires = e.stored.Add(-d), e.expires.Add(-d)
+		r.cache[k] = e
+	}
+}
+
+// A cached answer counts its TTL down, and is found whatever the case of
+// the name, with the question written back as it was asked.
+func TestCachedAnswerTTLAndCase(t *testing.T) {
+	var hits atomic.Int32
+	r := New(fakeServer(t, &hits), "1.1.1.1")
+	if _, err := r.Exchange(context.Background(), buildQuery(t, 1, "example.com.", dnsmessage.TypeA)); err != nil {
+		t.Fatal(err)
+	}
+	age(r, 100*time.Second)
+	reply, err := r.Exchange(context.Background(), buildQuery(t, 2, "ExAmple.COM.", dnsmessage.TypeA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits.Load() != 1 {
+		t.Errorf("the server was asked %d times, want 1", hits.Load())
+	}
+	if ttl := ttlOf(t, reply); ttl != 200 {
+		t.Errorf("TTL %d after 100 of 300 seconds, want 200", ttl)
+	}
+	var m dnsmessage.Message
+	_ = m.Unpack(reply)
+	if got := m.Questions[0].Name.String(); got != "ExAmple.COM." {
+		t.Errorf("question %q, want it as asked", got)
+	}
+}
+
+// When the server cannot be reached, an answer that has expired a short
+// while ago is better than none.
+func TestStaleAnswerWhenServerFails(t *testing.T) {
+	var hits atomic.Int32
+	var down atomic.Bool
+	serve := fakeServer(t, &hits)
+	r := New(func(ctx context.Context, network, address string) (net.Conn, error) {
+		if down.Load() {
+			return nil, errors.New("proxy unreachable")
+		}
+		return serve(ctx, network, address)
+	}, "1.1.1.1")
+	if _, err := r.Exchange(context.Background(), buildQuery(t, 1, "example.com.", dnsmessage.TypeA)); err != nil {
+		t.Fatal(err)
+	}
+	down.Store(true)
+	age(r, 10*time.Minute)
+	reply, err := r.Exchange(context.Background(), buildQuery(t, 2, "example.com.", dnsmessage.TypeA))
+	if err != nil {
+		t.Fatalf("no stale answer: %v", err)
+	}
+	if ttl := ttlOf(t, reply); ttl != staleTTL {
+		t.Errorf("stale TTL %d, want %d", ttl, staleTTL)
+	}
+	// Too old to be any use.
+	age(r, staleFor)
+	if _, err := r.Exchange(context.Background(), buildQuery(t, 3, "example.com.", dnsmessage.TypeA)); err == nil {
+		t.Error("an answer expired for longer than staleFor was handed out")
+	}
+	// A failure is said as SERVFAIL.
+	var m dnsmessage.Message
+	query := buildQuery(t, 4, "example.com.", dnsmessage.TypeA)
+	if err := m.Unpack(ServFail(query)); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Response || m.ID != 4 || m.RCode != dnsmessage.RCodeServerFailure || len(m.Questions) != 1 {
+		t.Errorf("SERVFAIL: %+v", m)
+	}
+}
+
+func TestServeTCP(t *testing.T) {
+	var hits atomic.Int32
+	r := New(fakeServer(t, &hits), "1.1.1.1")
+	client, server := net.Pipe()
+	go r.ServeTCP(context.Background(), server)
+	defer client.Close()
+	_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+	for _, id := range []uint16{5, 6} { // two on one connection
+		query := buildQuery(t, id, "tcp.example.", dnsmessage.TypeA)
+		if _, err := client.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(query))), query...)); err != nil {
+			t.Fatal(err)
+		}
+		var size [2]byte
+		if _, err := io.ReadFull(client, size[:]); err != nil {
+			t.Fatal(err)
+		}
+		reply := make([]byte, binary.BigEndian.Uint16(size[:]))
+		if _, err := io.ReadFull(client, reply); err != nil {
+			t.Fatal(err)
+		}
+		var m dnsmessage.Message
+		if err := m.Unpack(reply); err != nil || m.ID != id || len(m.Answers) != 1 {
+			t.Errorf("reply %d (%v): %+v", id, err, m)
+		}
+	}
+}
+
+// Addresses of recent answers are known even after many others.
+func TestNameForKeepsRecentNames(t *testing.T) {
+	r := New(nil, "1.1.1.1")
+	reply := func(name string, a [4]byte) []byte {
+		m := dnsmessage.Message{
+			Header:    dnsmessage.Header{Response: true},
+			Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+			Answers: []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+				Body:   &dnsmessage.AResource{A: a},
+			}},
+		}
+		out, _ := m.Pack()
+		return out
+	}
+	for i := range maxNames {
+		r.remember(reply("n.example.", [4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}))
+		if i == maxNames-1 {
+			r.remember(reply("last.example.", [4]byte{192, 0, 2, 9}))
+		}
+	}
+	if got := r.NameFor(netip.AddrFrom4([4]byte{192, 0, 2, 9})); got != "last.example" {
+		t.Errorf("the latest answer's name is %q", got)
+	}
+	prev := maxNames - 2
+	if got := r.NameFor(netip.AddrFrom4([4]byte{10, byte(prev >> 16), byte(prev >> 8), byte(prev)})); got != "n.example" {
+		t.Errorf("a recent answer's name is %q", got)
+	}
+}

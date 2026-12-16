@@ -157,6 +157,17 @@ func New() (*Service, error) {
 		stop:   make(chan struct{}),
 	}
 	s.remember()
+	// A session whose way out is gone for good (an Xray core that keeps
+	// dying) is replaced: a new one starts the core afresh, on a new port.
+	// If that fails too, the session ends, and with it the system proxy or
+	// TUN that would otherwise send everything to nowhere.
+	s.engine.OnFailure = func(err error) {
+		s.log.Warnf("%v: connecting again", err)
+		if err := s.reconnect(); err != nil {
+			s.log.Errorf("could not connect again (%v): disconnected", err)
+		}
+		s.Emit(EventStatus, s.GetStatus())
+	}
 	log.OnEntry(func(e logx.Entry) { s.Emit(EventLog, e) })
 	s.loadGeoData()
 	return s, nil
@@ -455,18 +466,29 @@ func (s *Service) UpdateSettings(settings config.Settings) error {
 		s.mu.Unlock()
 		session := func(x config.Settings) config.Settings {
 			x.RuleID, x.Theme, x.Language, x.GeoAutoUpdate, x.GeoIPURL, x.GeoSiteURL, x.XrayURL = "", "", "", false, "", "", ""
+			x.Bypass = nil
 			return x
 		}
 		if reflect.DeepEqual(session(applied), session(previous)) {
-			if applied.RuleID == previous.RuleID {
-				return nil
-			}
-			if err := s.applyRules(); err != nil {
+			undo := func() {
 				s.mu.Lock()
 				s.cfg.Settings = previous
 				_ = s.save()
 				s.mu.Unlock()
 				_ = s.applyRules()
+				_ = s.engine.SetBypass(previous.Bypass)
+			}
+			if !slices.Equal(applied.Bypass, previous.Bypass) {
+				if err := s.engine.SetBypass(applied.Bypass); err != nil {
+					undo()
+					return err
+				}
+			}
+			if applied.RuleID == previous.RuleID {
+				return nil
+			}
+			if err := s.applyRules(); err != nil {
+				undo()
 				return err
 			}
 			s.Emit(EventStatus, s.GetStatus())

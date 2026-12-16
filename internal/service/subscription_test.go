@@ -180,3 +180,69 @@ func TestFetchRefusesDowngrade(t *testing.T) {
 		t.Errorf("a redirect from http to http: %v", err)
 	}
 }
+
+// A server of a subscription whose settings change but whose name stays
+// keeps its ID, and stays selected, rather than being replaced by another.
+func TestSubscriptionServerKeepsIDByName(t *testing.T) {
+	list := []string{
+		"trojan://old-password@a.example.com:443#A",
+		"trojan://pw@b.example.com:443#B",
+		"trojan://pw@twin1.example.com:443#Twin",
+		"trojan://pw@twin2.example.com:443#Twin",
+	}
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Join(list, "\n")))
+	}))
+	defer web.Close()
+	dir := t.TempDir()
+	log := logx.New(50)
+	s := &Service{
+		store: config.NewStoreAt(filepath.Join(dir, "config.json")), log: log,
+		engine: engine.New(log, dir), cfg: config.Default(), Emit: func(string, any) {},
+	}
+	sub, err := s.SaveSubscription(config.Subscription{URL: web.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := func() map[string][]config.Profile {
+		found := map[string][]config.Profile{}
+		for _, p := range s.GetConfig().Profiles {
+			if p.Sub == sub.ID {
+				found[p.Name] = append(found[p.Name], p)
+			}
+		}
+		return found
+	}
+	before := byName()
+	if err := s.SetActive(before["A"][0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// A gets a new password; the two Twins both move, so their names say
+	// nothing about which is which.
+	list = []string{
+		"trojan://new-password@a.example.com:443#A",
+		"trojan://pw@b.example.com:443#B",
+		"trojan://pw@twin3.example.com:443#Twin",
+		"trojan://pw@twin4.example.com:443#Twin",
+	}
+	if _, err := s.UpdateSubscription(sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	after := byName()
+	if after["A"][0].ID != before["A"][0].ID || !strings.Contains(after["A"][0].Xray, "new-password") {
+		t.Errorf("A after its password changed: %+v (was %s)", after["A"][0], before["A"][0].ID)
+	}
+	if s.GetConfig().ActiveID != before["A"][0].ID {
+		t.Error("the selected server did not stay selected")
+	}
+	if after["B"][0].ID != before["B"][0].ID {
+		t.Error("an unchanged server got a new ID")
+	}
+	for _, p := range after["Twin"] {
+		for _, q := range before["Twin"] {
+			if p.ID == q.ID {
+				t.Errorf("a server whose name is not unique kept the ID of %s", q.Host)
+			}
+		}
+	}
+}

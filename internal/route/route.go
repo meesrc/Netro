@@ -346,18 +346,18 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 // host name is known from the connection (sniffed is "" when it is not).
 // The name only decides the route; the connection still goes to address.
 func (d *Dialer) DialNamed(ctx context.Context, network, address, sniffed string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
+	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
-	action, addr := d.decideNamed(ctx, host, sniffed)
+	action, _ := d.decideNamed(ctx, host, sniffed)
 	switch action {
 	case config.ActionBlock:
 		return nil, ErrBlocked
 	case config.ActionDirect:
-		if addr.IsValid() {
-			address = net.JoinHostPort(addr.String(), port)
-		}
+		// A name is dialled as the name, not as the one address the rules
+		// looked at: the dialer then tries every address the name has, IPv6
+		// and IPv4 side by side, instead of hanging on one that is down.
 		return d.Direct.DialContext(ctx, network, address)
 	default:
 		// The original address is passed on, so names are resolved by the

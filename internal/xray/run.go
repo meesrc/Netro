@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,14 +38,21 @@ type Process struct {
 	config      []byte
 	logf        func(format string, args ...any)
 
-	mu      sync.Mutex
-	cmd     *exec.Cmd
-	release func()
-	exited  chan struct{} // closed when the current run has ended
-	stopped bool
-	last    []string      // its latest output, for error messages
-	done    chan struct{} // closed when nothing will be started any more
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	release  func()
+	exited   chan struct{} // closed when the current run has ended
+	stopped  bool
+	last     []string      // its latest output, for error messages
+	done     chan struct{} // closed when nothing will be started any more
+	failed   chan struct{} // closed when it was given up on (not by Stop)
+	stopping chan struct{} // closed by Stop
 }
+
+// Failed is closed when the core keeps stopping and is no longer started
+// again: what goes through its port fails from then on, and whoever runs a
+// session in front of it should start a new one.
+func (p *Process) Failed() <-chan struct{} { return p.failed }
 
 // ErrNotInstalled is returned by Start when there is no core in dir.
 var ErrNotInstalled = errors.New("the Xray core is not installed: get it in Settings, under Xray core")
@@ -66,7 +75,7 @@ func Start(dir string, o *Outline, logf func(format string, args ...any)) (*Proc
 	if err != nil {
 		return nil, err
 	}
-	p := &Process{Port: port, binary: binary, dir: dir, config: config, logf: logf, done: make(chan struct{})}
+	p := &Process{Port: port, binary: binary, dir: dir, config: config, logf: logf, done: make(chan struct{}), failed: make(chan struct{}), stopping: make(chan struct{})}
 	exited, err := p.launch()
 	if err != nil {
 		close(p.done)
@@ -97,21 +106,32 @@ func (p *Process) launch() (chan struct{}, error) {
 	cmd.Stderr = cmd.Stdout
 	hide(cmd)
 
-	p.mu.Lock()
-	if p.stopped {
-		p.mu.Unlock()
-		return nil, errors.New("stopped")
-	}
-	if err := cmd.Start(); err != nil {
-		p.mu.Unlock()
-		return nil, fmt.Errorf("start the Xray core: %w", err)
-	}
+	// The core is started, read and waited for on one goroutine that keeps
+	// its thread for that long: on Linux the core is killed when the thread
+	// that started it ends (Pdeathsig, see hide), and Go ends a thread when a
+	// goroutine that locked it returns, which other code is free to do on any
+	// thread that is not locked by us.
 	exited := make(chan struct{})
-	p.cmd, p.exited, p.release, p.last = cmd, exited, tie(cmd), nil
-	release := p.release
-	p.mu.Unlock()
-
+	started := make(chan error, 1)
 	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		p.mu.Lock()
+		if p.stopped {
+			p.mu.Unlock()
+			started <- errors.New("stopped")
+			return
+		}
+		if err := cmd.Start(); err != nil {
+			p.mu.Unlock()
+			started <- fmt.Errorf("start the Xray core: %w", err)
+			return
+		}
+		p.cmd, p.exited, p.release, p.last = cmd, exited, tie(cmd), nil
+		release := p.release
+		p.mu.Unlock()
+		started <- nil
+
 		lines := bufio.NewScanner(out)
 		lines.Buffer(make([]byte, 64<<10), 1<<20)
 		for lines.Scan() {
@@ -126,10 +146,17 @@ func (p *Process) launch() (chan struct{}, error) {
 			p.mu.Unlock()
 			p.logf("xray: %s", line)
 		}
+		// A line too long for the scanner ends the loop above. The rest is
+		// still read, or the core would block on its next write and hang
+		// instead of running or exiting.
+		_, _ = io.Copy(io.Discard, out)
 		_ = cmd.Wait()
 		release()
 		close(exited)
 	}()
+	if err := <-started; err != nil {
+		return nil, err
+	}
 	return exited, nil
 }
 
@@ -143,8 +170,7 @@ func (p *Process) waitForPort(exited chan struct{}) error {
 			return fmt.Errorf("the Xray core did not accept the configuration: %s", p.output())
 		default:
 		}
-		if conn, err := net.DialTimeout("tcp", address, 200*time.Millisecond); err == nil {
-			conn.Close()
+		if speaksSOCKS(address) {
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -152,6 +178,34 @@ func (p *Process) waitForPort(exited chan struct{}) error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// speaksSOCKS reports whether a SOCKS5 server without authentication answers
+// at address. Only accepting connections is not enough: a run that failed to
+// take its port, the port being someone else's by now, must not count as up.
+func speaksSOCKS(address string) bool {
+	conn, err := net.DialTimeout("tcp", address, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
+		return false
+	}
+	var reply [2]byte
+	_, err = io.ReadFull(conn, reply[:])
+	return err == nil && reply == [2]byte{5, 0}
+}
+
+// portFree reports whether port on 127.0.0.1 can be listened on.
+func portFree(port int) bool {
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
 }
 
 // supervise starts the core again whenever it ends without having been
@@ -170,11 +224,20 @@ func (p *Process) supervise(exited chan struct{}) {
 		}
 		failures++
 		if failures > restartGiveUp {
-			p.logf("xray: the core keeps stopping (%s); giving up. Connections through it fail until the next connect", p.output())
+			p.logf("xray: the core keeps stopping (%s); giving up", p.output())
+			close(p.failed)
 			return
 		}
 		p.logf("xray: the core stopped on its own (%s); starting it again", p.output())
 		for {
+			// The port was the core's only while it ran. Taken meanwhile, it
+			// cannot be had back, and a new session (on a new port) is the
+			// way out, at once rather than after every attempt has failed.
+			if !portFree(p.Port) {
+				p.logf("xray: port %d was taken by another program while the core was down; giving up on it", p.Port)
+				close(p.failed)
+				return
+			}
 			next, err := p.launch()
 			if err == nil && p.waitForPort(next) == nil {
 				exited = next
@@ -191,12 +254,13 @@ func (p *Process) supervise(exited chan struct{}) {
 			}
 			failures++
 			if failures > restartGiveUp {
-				p.logf("xray: the core cannot be started again (%s); giving up. Connections through it fail until the next connect", p.output())
+				p.logf("xray: the core cannot be started again (%s); giving up", p.output())
+				close(p.failed)
 				return
 			}
 			select {
 			case <-time.After(delay):
-			case <-p.stopSignal():
+			case <-p.stopping:
 				return
 			}
 			delay = min(delay*2, restartMaxDelay)
@@ -208,19 +272,6 @@ func (p *Process) isStopped() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stopped
-}
-
-// stopSignal is closed once Stop has been called. (Polled: Stop is rare and
-// the supervisor only waits here between attempts.)
-func (p *Process) stopSignal() <-chan struct{} {
-	c := make(chan struct{})
-	go func() {
-		for !p.isStopped() {
-			time.Sleep(100 * time.Millisecond)
-		}
-		close(c)
-	}()
-	return c
 }
 
 func (p *Process) kill() {
@@ -251,6 +302,7 @@ func (p *Process) Stop() {
 	if already {
 		return
 	}
+	close(p.stopping)
 	p.kill()
 	if exited != nil {
 		select {

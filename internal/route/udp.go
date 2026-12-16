@@ -26,6 +26,13 @@ const (
 	udpMaxRoutes = 4096
 	// udpQueue is how many received datagrams wait for the reader.
 	udpQueue = 64
+	// udpPending is how many datagrams wait for a way out that is being
+	// opened; more are dropped.
+	udpPending = 16
+	// udpWriteFailures in a row make a way out count as broken: it is closed
+	// and opened again by the next packet. (A socket whose network has gone
+	// may fail every write without ever failing to read.)
+	udpWriteFailures = 8
 )
 
 // The ways out of a UDP flow: one association with the proxy, and one
@@ -131,6 +138,12 @@ type udpFlow struct {
 type udpWay struct {
 	pc       outbound.PacketConn // nil: not open
 	failedAt time.Time           // when opening it last failed
+	// opening is set while it is being opened; pending are the datagrams
+	// that wait for it meanwhile.
+	opening bool
+	pending []udpPacket
+	// failures counts the writes that failed in a row.
+	failures int
 }
 
 type udpPacket struct {
@@ -152,23 +165,41 @@ func (f *udpFlow) closed() bool {
 // destinations of the flow carry on. The error is reserved for a closed flow.
 func (f *udpFlow) WriteTo(p []byte, to netip.AddrPort) (int, error) {
 	to = netip.AddrPortFrom(to.Addr().Unmap(), to.Port())
-	pc, err := f.way(f.route(to.Addr(), p), to.Addr().Is6())
+	i, pc, err := f.way(f.route(to.Addr(), p), to.Addr().Is6(), p, to)
 	if err != nil {
 		return 0, err
 	}
 	if pc == nil {
 		return len(p), nil
 	}
-	if _, err := pc.WriteTo(p, to); err != nil {
-		if f.closed() {
-			return 0, net.ErrClosed
-		}
-		// Unreachable host, packet too big and the like concern this one
-		// destination. A way that is broken for good also fails to read,
-		// and is then replaced (see read).
-		return len(p), nil
+	_, err = pc.WriteTo(p, to)
+	if err != nil && f.closed() {
+		return 0, net.ErrClosed
 	}
+	// Unreachable host, packet too big and the like concern this one
+	// destination, so a failure is no error. Only one failure after another
+	// says that the way itself is broken.
+	f.wrote(i, pc, err == nil)
 	return len(p), nil
+}
+
+// wrote notes whether a write on way i (pc) went through, and closes the way
+// after udpWriteFailures failures in a row.
+func (f *udpFlow) wrote(i int, pc outbound.PacketConn, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w := &f.ways[i]
+	if w.pc != pc {
+		return
+	}
+	if ok {
+		w.failures = 0
+		return
+	}
+	if w.failures++; w.failures >= udpWriteFailures {
+		w.pc, w.failures = nil, 0
+		pc.Close() // its read ends with it
+	}
 }
 
 // route returns the action for packets to addr, deciding it on the first
@@ -196,45 +227,75 @@ func (f *udpFlow) route(addr netip.Addr, p []byte) config.Action {
 	return action
 }
 
-// way returns the open way out for action, opening it if need be. It
-// returns nil (and no error) when there is none to use, and an error only
-// when the flow is closed.
-func (f *udpFlow) way(action config.Action, ipv6 bool) (outbound.PacketConn, error) {
+// way returns the open way out for action (and its number). When it is not
+// open, it is opened in the background, and p (to to) is kept to be sent
+// once it is; nil is returned then, as when there is no way to use. Opening
+// can take seconds (an association with the proxy), and the other ways of
+// the flow must not wait for it. The error is only for a closed flow.
+func (f *udpFlow) way(action config.Action, ipv6 bool, p []byte, to netip.AddrPort) (int, outbound.PacketConn, error) {
 	i, ok := f.d.wayFor(action, ipv6)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed() {
-		return nil, net.ErrClosed
+		return 0, nil, net.ErrClosed
 	}
 	if !ok {
-		return nil, nil
+		return 0, nil, nil
 	}
 	w := &f.ways[i]
 	if w.pc != nil {
-		return w.pc, nil
+		return i, w.pc, nil
+	}
+	if w.opening {
+		if len(w.pending) < udpPending {
+			w.pending = append(w.pending, udpPacket{data: append([]byte(nil), p...), from: to})
+		}
+		return 0, nil, nil
 	}
 	if !w.failedAt.IsZero() && time.Since(w.failedAt) < udpRetryAfter {
-		return nil, nil
+		return 0, nil, nil
 	}
-	// Close cancels f.ctx, which ends this wait without needing f.mu.
+	w.opening = true
+	w.pending = append(w.pending[:0], udpPacket{data: append([]byte(nil), p...), from: to})
+	go f.open(i)
+	return 0, nil, nil
+}
+
+// open opens way i and sends what waited for it.
+func (f *udpFlow) open(i int) {
+	// Close cancels f.ctx, which ends this wait.
 	ctx, cancel := context.WithTimeout(f.ctx, udpOpenTimeout)
 	pc, err := f.d.openWay(ctx, i)
 	cancel()
-	if err != nil {
-		w.failedAt = time.Now()
-		if f.closed() {
-			return nil, net.ErrClosed
+	f.mu.Lock()
+	w := &f.ways[i]
+	pending := w.pending
+	w.opening, w.pending = false, nil
+	if err != nil || f.closed() {
+		if err != nil {
+			w.failedAt = time.Now()
+		} else {
+			pc.Close()
 		}
-		return nil, nil
+		f.mu.Unlock()
+		return
 	}
 	f.attach(i, pc)
-	return pc, nil
+	// Sent before anything that comes after them: f.mu keeps later writes
+	// from finding the way before these are out. (Sending a datagram does
+	// not wait.)
+	for _, packet := range pending {
+		if _, err := pc.WriteTo(packet.data, packet.from); err != nil {
+			w.failures++
+		}
+	}
+	f.mu.Unlock()
 }
 
 // attach makes pc the way out number i and starts receiving from it. The
 // caller holds f.mu or is the only one to know f.
 func (f *udpFlow) attach(i int, pc outbound.PacketConn) {
-	f.ways[i] = udpWay{pc: pc}
+	f.ways[i].pc, f.ways[i].failedAt, f.ways[i].failures = pc, time.Time{}, 0
 	go f.read(i, pc)
 }
 

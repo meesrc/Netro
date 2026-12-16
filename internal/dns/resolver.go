@@ -32,6 +32,13 @@ const (
 	maxTTL       = 10 * time.Minute
 	maxEntries   = 4096
 	maxNames     = 16384
+	// An answer that has expired is still kept for staleFor, and handed out
+	// (with staleTTL) when the server cannot be reached: a proxy that is
+	// down for a moment must not take every site down with it (RFC 8767).
+	staleFor = time.Hour
+	staleTTL = 30
+	// maxQueries bounds the queries sent at once; the rest wait their turn.
+	maxQueries = 64
 )
 
 // Resolver forwards raw DNS messages and caches the replies.
@@ -49,13 +56,28 @@ type Resolver struct {
 	cache map[string]cacheEntry
 	// names maps every address handed out in an answer back to the name that
 	// was asked for. The TUN device only sees addresses, so this is how
-	// domain rules find out which site a connection is for.
-	names map[netip.Addr]string
+	// domain rules find out which site a connection is for. When it is full
+	// it becomes oldNames and a new one is started, so that the names of
+	// recent answers are always known.
+	names, oldNames map[netip.Addr]string
+	// inflight holds the queries on their way, by cache key: the same
+	// question asked again meanwhile waits for that answer.
+	inflight map[string]*call
+	// slots bounds the queries sent at once.
+	slots chan struct{}
 }
 
 type cacheEntry struct {
 	msg     []byte
+	stored  time.Time
 	expires time.Time
+}
+
+// call is one query on its way, which others asking the same may wait for.
+type call struct {
+	done  chan struct{}
+	reply []byte
+	err   error
 }
 
 // New returns a resolver that queries server ("1.1.1.1" or "1.1.1.1:53")
@@ -64,7 +86,15 @@ func New(dial DialFunc, server string) *Resolver {
 	if _, _, err := net.SplitHostPort(server); err != nil {
 		server = net.JoinHostPort(server, "53")
 	}
-	return &Resolver{dial: dial, server: server, cache: map[string]cacheEntry{}, names: map[netip.Addr]string{}}
+	return &Resolver{
+		dial:     dial,
+		server:   server,
+		cache:    map[string]cacheEntry{},
+		names:    map[netip.Addr]string{},
+		oldNames: map[netip.Addr]string{},
+		inflight: map[string]*call{},
+		slots:    make(chan struct{}, maxQueries),
+	}
 }
 
 // Exchange resolves one wire-format query and returns the wire-format reply.
@@ -76,14 +106,51 @@ func (r *Resolver) Exchange(ctx context.Context, query []byte) ([]byte, error) {
 	if key != "" && r.BlockAAAA && qtype == dnsmessage.TypeAAAA {
 		return emptyReply(query, qEnd), nil
 	}
-	if key != "" {
-		if msg, ok := r.lookup(key); ok {
-			msg[0], msg[1] = query[0], query[1] // restore the caller's ID
-			r.remember(msg)
-			return msg, nil
+	if key == "" {
+		return r.ask(ctx, key, query)
+	}
+	if msg, ok := r.lookup(key, false); ok {
+		r.remember(msg)
+		return answerFor(query, qEnd, msg), nil
+	}
+	r.mu.Lock()
+	c, waiting := r.inflight[key]
+	if !waiting {
+		c = &call{done: make(chan struct{})}
+		r.inflight[key] = c
+	}
+	r.mu.Unlock()
+	if !waiting {
+		c.reply, c.err = r.ask(ctx, key, query)
+		r.mu.Lock()
+		delete(r.inflight, key)
+		r.mu.Unlock()
+		close(c.done)
+	} else {
+		select {
+		case <-c.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
+	if c.err != nil {
+		if msg, ok := r.lookup(key, true); ok {
+			return answerFor(query, qEnd, msg), nil
+		}
+		return nil, c.err
+	}
+	return answerFor(query, qEnd, c.reply), nil
+}
 
+// ask sends query to the server it belongs to and caches the answer under
+// key (when there is one).
+func (r *Resolver) ask(ctx context.Context, key string, query []byte) ([]byte, error) {
+	select {
+	case r.slots <- struct{}{}:
+		defer func() { <-r.slots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -122,6 +189,76 @@ func (r *Resolver) Exchange(ctx context.Context, query []byte) ([]byte, error) {
 	return reply, nil
 }
 
+// answerFor returns msg, an answer to the same question as query, as the
+// answer to query: with its ID and the question as it was written (some
+// clients vary the case of the letters and check it comes back the same).
+func answerFor(query []byte, qEnd int, msg []byte) []byte {
+	out := append([]byte(nil), msg...)
+	out[0], out[1] = query[0], query[1]
+	if qEnd > 12 && qEnd <= len(out) && strings.EqualFold(string(out[12:qEnd]), string(query[12:qEnd])) {
+		copy(out[12:qEnd], query[12:qEnd])
+	}
+	return out
+}
+
+// ServFail returns the answer that tells the client its query failed, so
+// that it gives up (or tries again) at once instead of waiting.
+func ServFail(query []byte) []byte {
+	if len(query) < 12 {
+		return nil
+	}
+	_, _, qEnd := parseQuestion(query)
+	if qEnd <= 12 || qEnd > len(query) {
+		qEnd = 12
+	}
+	reply := append([]byte(nil), query[:qEnd]...)
+	reply[2] = 0x80 | (query[2] & 0x01) // QR, keep RD
+	reply[3] = 0x80 | 2                 // RA, SERVFAIL
+	for i := 4; i < 12; i++ {
+		reply[i] = 0
+	}
+	if qEnd > 12 {
+		reply[5] = 1 // QDCOUNT
+	}
+	return reply
+}
+
+// ServeTCP answers DNS over TCP on conn (the two-byte length before each
+// message) until the client is done or quiet for a while.
+func (r *Resolver) ServeTCP(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	var size [2]byte
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(tcpIdleTimeout))
+		if _, err := io.ReadFull(conn, size[:]); err != nil {
+			return
+		}
+		query := make([]byte, binary.BigEndian.Uint16(size[:]))
+		if _, err := io.ReadFull(conn, query); err != nil {
+			return
+		}
+		reply, err := r.Exchange(ctx, query)
+		if err != nil {
+			reply = ServFail(query)
+		}
+		if reply == nil {
+			return
+		}
+		out := make([]byte, 2+len(reply))
+		binary.BigEndian.PutUint16(out, uint16(len(reply)))
+		copy(out[2:], reply)
+		_ = conn.SetWriteDeadline(time.Now().Add(queryTimeout))
+		if _, err := conn.Write(out); err != nil {
+			return
+		}
+	}
+}
+
+// tcpIdleTimeout is how long a DNS-over-TCP client may stay quiet.
+const tcpIdleTimeout = 30 * time.Second
+
 // Direct is the second upstream of split DNS: a server reached without the
 // proxy, used for the names Match selects.
 type Direct struct {
@@ -148,6 +285,52 @@ func (d *Direct) Servers() []string {
 		return *p
 	}
 	return nil
+}
+
+// LookupIP finds the addresses of host with the direct servers, IPv4 ones
+// first. It is how the proxy server itself is found in TUN mode, where the
+// system's resolver would ask through the tunnel.
+func (d *Direct) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	name, err := dnsmessage.NewName(strings.TrimSuffix(host, ".") + ".")
+	if err != nil {
+		return nil, err
+	}
+	var addrs []netip.Addr
+	var errs []error
+	for i, typ := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+		query, err := (&dnsmessage.Message{
+			Header:    dnsmessage.Header{ID: uint16(0x4e00 + i), RecursionDesired: true},
+			Questions: []dnsmessage.Question{{Name: name, Type: typ, Class: dnsmessage.ClassINET}},
+		}).Pack()
+		if err != nil {
+			return nil, err
+		}
+		reply, err := d.exchange(ctx, query)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var m dnsmessage.Message
+		if err := m.Unpack(reply); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, a := range m.Answers {
+			switch body := a.Body.(type) {
+			case *dnsmessage.AResource:
+				addrs = append(addrs, netip.AddrFrom4(body.A))
+			case *dnsmessage.AAAAResource:
+				addrs = append(addrs, netip.AddrFrom16(body.AAAA))
+			}
+		}
+	}
+	if len(addrs) == 0 {
+		if len(errs) == 0 {
+			errs = append(errs, fmt.Errorf("no address for %s", host))
+		}
+		return nil, errors.Join(errs...)
+	}
+	return addrs, nil
 }
 
 // A direct server that does not answer (the usual sign of having moved to
@@ -281,7 +464,11 @@ func (r *Resolver) Flush() {
 func (r *Resolver) NameFor(ip netip.Addr) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.names[ip.Unmap()]
+	ip = ip.Unmap()
+	if name, ok := r.names[ip]; ok {
+		return name
+	}
+	return r.oldNames[ip]
 }
 
 // remember records the addresses in a reply under the name that was asked.
@@ -328,43 +515,117 @@ func (r *Resolver) remember(reply []byte) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.names) >= maxNames {
-		clear(r.names) // refilled by the next lookups, cached ones included
+	if len(r.names) >= maxNames/2 {
+		r.oldNames, r.names = r.names, map[netip.Addr]string{}
 	}
 	for _, a := range addrs {
 		r.names[a] = name
 	}
 }
 
-func (r *Resolver) lookup(key string) ([]byte, bool) {
+// lookup returns the cached answer for key, with its TTLs lowered by the
+// time it has been kept. With stale, an answer that has expired (but not
+// for longer than staleFor) does too, with staleTTL.
+func (r *Resolver) lookup(key string, stale bool) ([]byte, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e, ok := r.cache[key]
 	if !ok {
 		return nil, false
 	}
-	if time.Now().After(e.expires) {
+	now := time.Now()
+	if now.After(e.expires.Add(staleFor)) {
 		delete(r.cache, key)
 		return nil, false
 	}
-	return append([]byte(nil), e.msg...), true
+	msg := append([]byte(nil), e.msg...)
+	if now.After(e.expires) {
+		if !stale {
+			return nil, false
+		}
+		setTTLs(msg, func(uint32) uint32 { return staleTTL })
+		return msg, true
+	}
+	age := uint32(now.Sub(e.stored) / time.Second)
+	setTTLs(msg, func(ttl uint32) uint32 {
+		if ttl > age {
+			return ttl - age
+		}
+		return 1
+	})
+	return msg, true
 }
 
 func (r *Resolver) store(key string, msg []byte, ttl time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := time.Now()
 	if len(r.cache) >= maxEntries {
-		now := time.Now()
 		for k, e := range r.cache {
 			if now.After(e.expires) {
 				delete(r.cache, k)
 			}
 		}
-		if len(r.cache) >= maxEntries {
-			clear(r.cache)
+		// Still full of live answers: some of them go (map order is
+		// random enough), not all of them at once.
+		for k := range r.cache {
+			if len(r.cache) < maxEntries*7/8 {
+				break
+			}
+			delete(r.cache, k)
 		}
 	}
-	r.cache[key] = cacheEntry{msg: append([]byte(nil), msg...), expires: time.Now().Add(ttl)}
+	r.cache[key] = cacheEntry{msg: append([]byte(nil), msg...), stored: now, expires: now.Add(ttl)}
+}
+
+// setTTLs replaces the TTL of every record in msg with what f makes of it.
+// The OPT pseudo-record is left alone: its TTL field holds flags.
+func setTTLs(msg []byte, f func(uint32) uint32) {
+	if len(msg) < 12 {
+		return
+	}
+	be16 := func(at int) int { return int(binary.BigEndian.Uint16(msg[at:])) }
+	records := be16(6) + be16(8) + be16(10)
+	off := 12
+	for range be16(4) {
+		var ok bool
+		if off, ok = skipName(msg, off); !ok {
+			return
+		}
+		off += 4
+	}
+	for range records {
+		var ok bool
+		if off, ok = skipName(msg, off); !ok || off+10 > len(msg) {
+			return
+		}
+		if typ := be16(off); typ != int(dnsmessage.TypeOPT) {
+			binary.BigEndian.PutUint32(msg[off+4:], f(binary.BigEndian.Uint32(msg[off+4:])))
+		}
+		off += 10 + be16(off+8)
+		if off > len(msg) {
+			return
+		}
+	}
+}
+
+// skipName returns the offset just past the (possibly compressed) name at
+// off.
+func skipName(msg []byte, off int) (int, bool) {
+	for off < len(msg) {
+		l := msg[off]
+		switch {
+		case l == 0:
+			return off + 1, true
+		case l&0xc0 == 0xc0:
+			return off + 2, off+2 <= len(msg)
+		case l&0xc0 != 0:
+			return 0, false
+		default:
+			off += 1 + int(l)
+		}
+	}
+	return 0, false
 }
 
 // parseQuestion returns a cache key for single-question queries, the
@@ -400,7 +661,8 @@ func parseQuestion(msg []byte) (key string, qtype dnsmessage.Type, end int) {
 	if end > len(msg) {
 		return "", 0, 0
 	}
-	return fmt.Sprintf("%s|%d|%d", q.Name.String(), q.Type, q.Class), q.Type, end
+	// Names are the same whatever the case of their letters.
+	return fmt.Sprintf("%s|%d|%d", strings.ToLower(q.Name.String()), q.Type, q.Class), q.Type, end
 }
 
 // replyTTL returns how long a successful reply may be cached.

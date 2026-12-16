@@ -57,6 +57,10 @@ The detailed guide (rule syntax, Xray servers, the data folder) is in the [Chine
 
 ## Changelog
 
+### v0.1.11
+
+- Fixes TUN mode in 0.1.10: when the upstream proxy is a program on this machine (let out directly by the rules), DNS queries went round in a loop, so no name resolved and no site opened.
+
 ### v0.1.10
 
 Fixes for stalled and dropped connections:

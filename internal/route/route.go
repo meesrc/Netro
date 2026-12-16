@@ -366,6 +366,14 @@ func (d *Dialer) DialNamed(ctx context.Context, network, address, sniffed string
 	}
 }
 
+// TCPDirect reports whether the rules send a TCP connection from source to
+// destination directly, judged by its address and program alone.
+func (d *Dialer) TCPDirect(source, destination netip.AddrPort) bool {
+	ctx := process.WithSource(context.Background(), "tcp", source)
+	action, _ := d.decideNamed(ctx, destination.Addr().String(), "")
+	return action == config.ActionDirect
+}
+
 // UDPAllowed reports whether a UDP flow to destination can be carried.
 // source is where the flow comes from, sniffed the host name found in its
 // first packet, or "".

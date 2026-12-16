@@ -36,6 +36,8 @@ func (d *recordingDialer) DialNamed(ctx context.Context, network, address, sniff
 
 func (d *recordingDialer) UDPAllowed(_, _ netip.AddrPort, _ string) bool { return true }
 
+func (d *recordingDialer) TCPDirect(_, _ netip.AddrPort) bool { return false }
+
 func (d *recordingDialer) ListenPacketTo(context.Context, netip.AddrPort, string) (outbound.PacketConn, error) {
 	return nil, outbound.ErrUDPUnsupported
 }

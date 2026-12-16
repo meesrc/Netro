@@ -187,6 +187,9 @@ type Dialer interface {
 	// destination are accepted. It runs on the packet path and must not
 	// block. sniffed is the host name found in the first packet, or "".
 	UDPAllowed(source, destination netip.AddrPort, sniffed string) bool
+	// TCPDirect reports whether the rules send a TCP connection from
+	// source to destination directly, by its address and program alone.
+	TCPDirect(source, destination netip.AddrPort) bool
 	// ListenPacketTo opens the transport for a UDP flow, which is everything
 	// one local address sends; destination is where its first packet goes
 	// and sniffed the host name found in its opening packets, or "". The
@@ -415,9 +418,24 @@ func (h *handler) NewDNSPacket(payload []byte, source, destination M.Socksaddr, 
 	}()
 }
 
+// answersTCP reports whether a TCP connection to port 53 is answered by our
+// resolver. One that the rules send directly is not, unless it is for the
+// device's own address: a proxy program on this machine that the rules let
+// out directly makes such connections to carry our own queries to the
+// remote DNS, and answering those with the resolver would send each query
+// round again, until every query slot is taken and DNS stops.
+func (h *handler) answersTCP(source, destination netip.AddrPort) bool {
+	for _, p := range Addresses() {
+		if p.Contains(destination.Addr().Unmap()) {
+			return true
+		}
+	}
+	return !h.dialer.TCPDirect(source, destination)
+}
+
 // NewConnectionEx proxies one captured TCP connection.
 func (h *handler) NewConnectionEx(ctx context.Context, conn net.Conn, source, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
-	if destination.Port == 53 {
+	if destination.Port == 53 && h.answersTCP(source.AddrPort(), destination.AddrPort()) {
 		// DNS over TCP, which clients fall back to when an answer is too
 		// big for UDP (see dns.FitUDP): answered here like the UDP queries
 		// are, not sent on to the address, which may be the device's own.

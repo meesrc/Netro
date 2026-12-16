@@ -32,6 +32,7 @@ type Dialer interface {
 	NeedsDomain() bool
 	DialNamed(ctx context.Context, network, address, sniffed string) (net.Conn, error)
 	UDPAllowed(source, destination netip.AddrPort, sniffed string) bool
+	TCPDirect(source, destination netip.AddrPort) bool
 	ListenPacketTo(ctx context.Context, destination netip.AddrPort, sniffed string) (outbound.PacketConn, error)
 }
 

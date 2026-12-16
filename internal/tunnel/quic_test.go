@@ -110,6 +110,8 @@ func (d *udpDialer) DialNamed(context.Context, string, string, string) (net.Conn
 
 func (d *udpDialer) UDPAllowed(_, _ netip.AddrPort, _ string) bool { return true }
 
+func (d *udpDialer) TCPDirect(_, _ netip.AddrPort) bool { return false }
+
 func (d *udpDialer) ListenPacketTo(_ context.Context, _ netip.AddrPort, sniffed string) (outbound.PacketConn, error) {
 	d.sniffed <- sniffed
 	return d.up, nil

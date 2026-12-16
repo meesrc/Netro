@@ -105,12 +105,21 @@ func main() {
 	// app uses, and the tray makes a new one when it is asked for; the
 	// interface then loads what it shows from the service again. Elsewhere
 	// closing only hides it.
+	//
+	// The tray calls showWindow on the UI thread, and making a window runs a
+	// nested message loop there while WebView2 starts, which can deliver a
+	// second tray click (a double-click is two) into the same thread before
+	// the first call returns. So no lock is held while a window is made: a
+	// call that comes while one is being made returns, and the window being
+	// made is shown by the call that makes it.
 	var (
 		windowMu sync.Mutex
 		window   *application.WebviewWindow
+		opening  bool
+		// closed while it was being made, before it became window
+		closedEarly bool
 	)
-	var newWindow func() *application.WebviewWindow
-	newWindow = func() *application.WebviewWindow {
+	newWindow := func() *application.WebviewWindow {
 		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Title:     "Netro",
 			Width:     1040,
@@ -132,6 +141,8 @@ func main() {
 					windowMu.Lock()
 					if window == w {
 						window = nil
+					} else if opening {
+						closedEarly = true
 					}
 					windowMu.Unlock()
 					return
@@ -148,7 +159,19 @@ func main() {
 		windowMu.Lock()
 		w := window
 		if w == nil {
+			if opening {
+				windowMu.Unlock()
+				return
+			}
+			opening, closedEarly = true, false
+			windowMu.Unlock()
 			w = newWindow()
+			windowMu.Lock()
+			opening = false
+			if closedEarly {
+				windowMu.Unlock()
+				return
+			}
 			window = w
 		}
 		windowMu.Unlock()

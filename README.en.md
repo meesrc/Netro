@@ -57,6 +57,21 @@ The detailed guide (rule syntax, Xray servers, the data folder) is in the [Chine
 
 ## Changelog
 
+### v0.1.10
+
+Fixes for stalled and dropped connections:
+
+- After switching Wi-Fi, plugging a cable or getting a new address, old connections are closed at once and made again through the new network, instead of hanging for minutes.
+- An Xray core that keeps crashing, or whose port was taken, makes the app reconnect; if that fails it disconnects and restores the system proxy / TUN, instead of showing "connected" with nothing working.
+- Xray now ends idle connections after an hour (was 5 minutes), and no longer cuts a download 5 seconds after the client finished sending.
+- TUN DNS: identical queries are merged; while the proxy is briefly unreachable recent cached answers are used, otherwise failure is reported at once; large answers retried over TCP now resolve.
+- UDP: a way out that is slow to open no longer holds up the whole flow, and one that cannot send is replaced.
+- Direct connections try every address of a name instead of hanging on one that is down.
+- In TUN mode a proxy server that changes its IP is followed without reconnecting.
+- The system proxy is set again after network changes, and the log says when another program replaced it. Changing the bypass list no longer drops connections.
+- Subscription updates: a server whose password or address changed but whose name stayed stays selected, and the session reconnects with its new settings.
+- Linux: routing rules left behind by a crash in TUN mode (which could block IPv6) are removed at the next start.
+
 ### v0.1.9
 
 - Windows: after the window was closed, double-clicking (or quickly clicking twice) the tray icon could hang the app until it was ended in Task Manager. Fixed.
